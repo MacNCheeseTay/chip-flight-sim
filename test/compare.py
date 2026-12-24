@@ -15,12 +15,14 @@ sys.path.insert(0, str(HERE.parent))
 import ground as g  # noqa: E402
 
 BUILD = HERE / "sim_build"
-RGB = {g.SKY: 0b011011, g.HAZE: 0b101111, g.DARK: 0b000100, g.LIGHT: 0b011000}
+RGB = {g.SKY: 0b011011, g.HAZE: 0b101111, g.DARK: 0b000100, g.LIGHT: 0b011000, g.ASPHALT: 0b010101, g.WHITE: 0b111111}
 
 # First the view after reset. Then corners of the allowed range, lines that run along the
 # edge of the haze, and views that need the top bit or the last rounding of some number.
+# Last the runway from both ends, once with the edge of a bar exactly on a pixel, and places
+# where a lost bit would draw another.
 POSES = [
-    g.Pose(0, 0, 4096, 3641, -1092, 8192), g.Pose(8191, 8191, 65535, 0, 0, 16384),
+    g.Pose(-10240, -14336, 6144, 5461, -2549, 6372), g.Pose(8191, 8191, 65535, 0, 0, 16384),
     g.Pose(1, 8190, 256, 65535, 16384, 32768), g.Pose(4095, 4096, 65535, 16384, -16384, 0),
     g.Pose(33454, 13040, 304, 26758, -7172, 22192), g.Pose(58496, 60988, 1224, 54578, -5648, 20733),
     g.Pose(2122, 8108, 256, 20943, -11590, 32635), g.Pose(100, 200, 9000, 49152, -900, 65535),
@@ -29,18 +31,22 @@ POSES = [
     g.Pose(0, 8190, 65535, 32768, 49150, 16381), g.Pose(49901, 9490, 334, 45698, 31958, 2255),
     g.Pose(8191, 8190, 257, 16381, 0, 49155), g.Pose(7580, 840, 61853, 10592, -622, 25962),
     g.Pose(18335, 20563, 294, 64745, 2415, 10893), g.Pose(4095, 0, 65535, 16382, 32767, 16386),
+    g.Pose(3840, -4096, 1024, 0, -1092, 0), g.Pose(12288, 163840, 10240, 35863, -2549, 3277),
+    g.Pose(131072, 65536, 65535, 16384, -5461, 3000), g.Pose(131072, 262144, 65535, 49152, -5461, 0),
+    g.Pose(655360, 65536, 65535, 49152, -5461, -3000), g.Pose(65536, 589824, 65535, 49152, -5461, 0),
 ]
 HOW = {POSES[0]: ["+still"], POSES[1]: ["+late"]}
 
 
 def random_pose(rng):
     turn = lambda: rng.randrange(65536)
-    return g.Pose(turn(), turn(), int(2 ** rng.uniform(8, 16)), turn(), rng.randrange(-8192, 4096), turn())
+    return g.Pose(rng.randrange(-24576, 28672), rng.randrange(-32768, 163840), int(2 ** rng.uniform(8, 16)),
+                  turn(), rng.randrange(-8192, 4096), turn())
 
 
 def pose_bits(pose):
     bits = 0
-    for value, width in zip(pose, (13, 13, 16, 16, 16, 16)):
+    for value, width in zip(pose, (20, 20, 16, 16, 16, 16)):
         bits = bits << width | value & (1 << width) - 1
     return bits
 

@@ -1,10 +1,10 @@
-# Banked ground
+# Banked ground and runway
 
-The first stage of a flight simulator built as a chip: a 3D ground with full pitch, roll and heading at 640x480 and 60 pictures a second, with no processor, no picture memory and no external memory.
+A flight simulator built as a chip, in stages: a runway on a 3D ground, with full pitch, roll and heading at 640x480 and 60 pictures a second, with no processor, no picture memory and no external memory.
 
-![Descending S-turn, drawn by the reference model](flight.webp)
+![Descending S-turn onto the runway, drawn by the reference model](flight.webp)
 
-This stage is only the ground. There is no runway and there are no controls yet. The pose is sent in over two pins.
+There are no flight controls yet. The pose is sent in over two pins.
 
 ## Files
 

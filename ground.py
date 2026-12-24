@@ -1,4 +1,4 @@
-"""Whole-number model of a banked checkerboard ground, written the way a chip would draw it.
+"""Whole-number model of a runway on a banked checkerboard, written the way a chip would draw it.
 
 Every pixel looks along a ray. The ray meets the flat ground at
 
@@ -6,7 +6,7 @@ Every pixel looks along a ray. The ray meets the flat ground at
 
 where D is how steeply the ray points down, and D, E and N each grow by a fixed step
 from one pixel to the next. A square is dark or light depending on whether
-floor(E / D) + floor(N / D) is odd or even.
+floor(E / D) + floor(N / D) is odd or even, and the runway is one row of 32 squares.
 
 Dividing at every pixel is too expensive, so the model keeps the remainder of the
 last division and corrects it (see `advance`). Real divisions happen only in the gap
@@ -17,7 +17,8 @@ Work is split by when the chip has time for it:
     line_setup    in the gap before each line, additions and shifts only
     scan_line     once per pixel, additions and comparisons only
 
-Units: distances are 1/4096 of a square, angles are 1/65536 of a turn.
+Units: distances are 1/4096 of a square, angles are 1/65536 of a turn. The world repeats
+every 256 squares. The runway is square 0 to the east and squares 0 to 31 to the north.
 """
 from math import isqrt
 from typing import NamedTuple
@@ -28,7 +29,9 @@ FRAC = 11               # fraction bits kept in D, E, N and their steps
 WORK = 20               # fraction bits used while setting up a frame
 QUOTIENT_BITS = 8       # squares between the eye and the haze: -128 to 127
 
-SKY, HAZE, DARK, LIGHT = range(4)
+RUNWAY_LENGTH = 32
+
+SKY, HAZE, DARK, LIGHT, ASPHALT, WHITE = range(6)
 BAYER = ((0, 8, 2, 10), (12, 4, 14, 6), (3, 11, 1, 9), (15, 7, 13, 5))
 
 # atan(1/2^i) in 1/2^20 of a turn, and the shrink factor that undoes CORDIC's growth
@@ -66,6 +69,8 @@ class Frame(NamedTuple):
     e: Plane
     n: Plane
     haze: int           # ground with D below this is hidden
+    east: int           # whole squares of the position, always even
+    north: int
 
 
 def reg(value, bits):
@@ -116,7 +121,8 @@ def frame_setup(pose):
     ground = [rotate(ahead, side, pose.heading) for side, ahead in
               ((right_side, right_ahead), (up_side, -up_ahead), (0, forward_ahead))]
 
-    # Adding position * D to E moves the pattern by position. It repeats every 2 squares.
+    # Adding position * D to E moves the pattern by position. Colours repeat every 2 squares,
+    # so larger steps are left for scan_line, which adds them to the count of squares.
     # D's steps are used as rounded, or edges near the ground shift by several pixels.
     down = (d.dx << WORK - FRAC, -d.dy << WORK - FRAC, -sin_pitch)
 
@@ -127,22 +133,24 @@ def frame_setup(pose):
     # Haze starts where one pixel would cross half a square. A ray is at most 650 long,
     # so a pixel crosses at most height * 650 / D^2 squares.
     haze = isqrt(1300 * pose.height << 2 * FRAC - 12)
-    return Frame(d, moved(1, pose.east), moved(0, pose.north), haze)
+    return Frame(d, moved(1, pose.east), moved(0, pose.north), haze,
+                 pose.east >> 13 << 1, pose.north >> 13 << 1)
 
 
 # ---- in the gap before each line --------------------------------------------------
 
 def split(value, value_step, d, d_step):
-    """Divide value by d. Returns the remainder, its change per pixel, and the odd/even bit."""
+    """Divide value by d. Returns the remainder, its change per pixel, and the whole squares."""
     # step may pass STEP_BITS until the loop ends: its register must wrap, not saturate.
     remainder = reg(value + (d << QUOTIENT_BITS - 1), DIVIDE_BITS)
     step = value_step + (d_step << QUOTIENT_BITS - 1)
+    squares = -1 << QUOTIENT_BITS - 1
     for bit in reversed(range(QUOTIENT_BITS)):
-        odd = remainder >= d << bit
-        if odd:
+        if remainder >= d << bit:
             remainder -= d << bit
             step -= d_step << bit
-    return reg(remainder, REMAINDER_BITS), reg(step, STEP_BITS), odd
+            squares += 1 << bit
+    return reg(remainder, REMAINDER_BITS), reg(step, STEP_BITS), squares
 
 
 def line_setup(frame, d, e, n):
@@ -172,19 +180,38 @@ def line_setup(frame, d, e, n):
 
 # ---- once per pixel ---------------------------------------------------------------
 
-def advance(remainder, step, odd, d, d_step):
+def advance(remainder, step, squares, d, d_step):
     """Move one pixel right. The haze guarantees at most one square is crossed."""
     remainder = reg(remainder + step, REMAINDER_BITS)
     if remainder < 0:
         remainder += d
         step += d_step
-        odd = not odd
+        squares -= 1
     elif remainder >= d:
         remainder -= d
         step -= d_step
-        odd = not odd
+        squares += 1
     assert 0 <= remainder < d, "crossed more than one square in one pixel"
-    return remainder, reg(step, STEP_BITS), odd
+    return remainder, reg(step, STEP_BITS), squares
+
+
+def ground_colour(east, north, remainder, d):
+    """Colour in a square, where remainder / d is how far across it the point is."""
+    if east or north >= RUNWAY_LENGTH:
+        return LIGHT if east + north & 1 else DARK
+    # Which sixteenth of the width this is: four more places of the division.
+    part = 0
+    for _ in range(4):
+        remainder <<= 1
+        part <<= 1
+        if remainder >= d:
+            remainder -= d
+            part += 1
+    if north in (0, RUNWAY_LENGTH - 1):
+        white = part >> 3 == part & 1               # eight bars, the same from both sides
+    else:
+        white = part in (7, 8) and not north & 1    # centre line, one square on, one off
+    return WHITE if white else ASPHALT
 
 
 def scan_line(frame, y, d, ground):
@@ -197,7 +224,7 @@ def scan_line(frame, y, d, ground):
             east = advance(*east, d, frame.d.dx)
             north = advance(*north, d, frame.d.dx)
         if d >= frame.haze + dither[x & 3]:
-            pixels.append(LIGHT if east[2] ^ north[2] else DARK)
+            pixels.append(ground_colour(east[2] + frame.east & 255, north[2] + frame.north & 255, east[0], d))
         elif -d > dither[x & 3]:
             pixels.append(SKY)
         else:
@@ -207,7 +234,7 @@ def scan_line(frame, y, d, ground):
 
 
 def render(pose):
-    """One frame as WIDTH * HEIGHT bytes, each SKY, HAZE, DARK or LIGHT."""
+    """One frame as WIDTH * HEIGHT bytes, each one of the six colours from SKY to WHITE."""
     frame = frame_setup(pose)
     d, e, n = frame.d.start, frame.e.start, frame.n.start
     pixels = bytearray()

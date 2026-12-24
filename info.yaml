@@ -1,9 +1,9 @@
 # Tiny Tapeout project information
 project:
-  title:        "Banked ground"
+  title:        "Banked ground and runway"
   author:       "MacNCheeseTay"
   discord:      ""
-  description:  "First stage of a flight simulator with no processor: a 3D ground with pitch, roll and heading, 640x480 at 60 Hz"
+  description:  "Flight simulator view with no processor: a runway on a 3D ground with pitch, roll and heading, 640x480 at 60 Hz"
   language:     "Verilog"
   clock_hz:     25175000
 

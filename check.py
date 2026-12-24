@@ -31,26 +31,46 @@ def check_operations():
 
 def check_ties():
     """Exact ties are too rare for random views to meet."""
-    assert g.split(1500, 0, 500, 0) == (0, 0, True)
+    assert g.split(1500, 0, 500, 0) == (0, 0, 3)
     flat = g.Plane(0, 0, 0)
-    assert g.line_setup(g.Frame(g.Plane(500, 0, 0), flat, flat, 500), 500, 0, 0)
+    assert g.line_setup(g.Frame(g.Plane(500, 0, 0), flat, flat, 500, 0, 0), 500, 0, 0)
 
 
 def random_pose(rng):
+    """Any attitude. Three views in four are near the runway, half of those face it."""
     turn = lambda: rng.randrange(65536)
-    return g.Pose(turn(), turn(), int(2 ** rng.uniform(8, 16)), turn(),
+    height = int(2 ** rng.uniform(8, 16))
+    pose = g.Pose(rng.randrange(1 << 20), rng.randrange(1 << 20), height, turn(),
                   rng.randrange(-16384, 16385), turn())
+    kind = rng.randrange(4)
+    if kind:
+        # The haze hides everything beyond about 15 * sqrt(height) squares.
+        angle, distance = rng.uniform(0, 2 * np.pi), rng.uniform(0, 10) * (height / 4096) ** 0.5
+        east = 0.5 - distance * np.sin(angle)
+        north = rng.uniform(0, g.RUNWAY_LENGTH) - distance * np.cos(angle)
+        pose = pose._replace(east=int(east * 4096) & 0xFFFFF, north=int(north * 4096) & 0xFFFFF)
+        if kind > 1:
+            pose = pose._replace(heading=int(angle * 65536 / 2 / np.pi) & 65535,
+                                 pitch=rng.randrange(-8192, 2048))
+    return pose
 
 
 def values(plane):
     return plane.start + X * plane.dx + Y * plane.dy
 
 
-def by_division(frame):
+def by_division(pose, frame):
     d, e, n = (values(p) for p in frame[:3])
     dither = np.array(g.BAYER)[Y & 3, X & 3] * (frame.haze >> 4)
     safe = np.maximum(d, 1)
-    squares = np.where((e // safe + n // safe) & 1, g.LIGHT, g.DARK)
+    east = (e // safe + (pose.east >> 13) * 2) % 256
+    north = (n // safe + (pose.north >> 13) * 2) % 256
+    # Distance from the centre line, in eighths of the way to the edge.
+    out = abs(2 * (e % safe) * 8 - 8 * safe + 0.5) // safe
+    bars = (north == 0) | (north == 31)
+    white = np.where(bars, out % 2 == 1, (out == 0) & (north % 2 == 0))
+    squares = np.where((east + north) & 1, g.LIGHT, g.DARK)
+    squares = np.where((east == 0) & (north < 32), np.where(white, g.WHITE, g.ASPHALT), squares)
     return np.where(d >= frame.haze + dither, squares, np.where(-d > dither, g.SKY, g.HAZE))
 
 
@@ -87,9 +107,9 @@ def check_view(pose):
     frame = g.frame_setup(pose)
     assert abs(frame.haze - 2 ** g.FRAC * (1300 * pose.height / 4096) ** 0.5) <= 1, pose
     drawn = np.frombuffer(g.render(pose), np.uint8).reshape(g.HEIGHT, g.WIDTH)
-    wrong = int((drawn != by_division(frame)).sum())
+    wrong = int((drawn != by_division(pose, frame)).sum())
     shift = ground_shift(pose, frame)
-    return pose, wrong, int((drawn >= g.DARK).sum()), np.percentile(shift, 99), shift.max()
+    return pose, wrong, int((drawn >= g.DARK).sum()), np.percentile(shift, 99), shift.max(), int((drawn >= g.ASPHALT).sum())
 
 
 if __name__ == "__main__":
@@ -100,7 +120,8 @@ if __name__ == "__main__":
     with Pool() as pool:
         results = pool.map(check_view, poses, chunksize=1)
     wrong = sum(r[1] for r in results)
-    print(f"{len(poses)} views, {sum(r[2] for r in results):,} ground pixels, {wrong} differ from true division")
+    print(f"{len(poses)} views, {sum(r[2] for r in results):,} ground pixels, "
+          f"{sum(r[5] for r in results):,} of them runway, {wrong} differ from true division")
     p99 = sorted(r[3] for r in results if r[2])
     worst = max(results, key=lambda r: r[4])
     print(f"ground shift in pixels, 99th percentile over {len(p99)} views with ground: "

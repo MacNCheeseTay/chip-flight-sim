@@ -1,5 +1,5 @@
-// Draws the ground, haze and sky for one line after another. Matches line_setup, split,
-// advance and scan_line in ground.py.
+// Draws the ground, runway, haze and sky for one line after another. Matches line_setup,
+// split, advance, ground_colour and scan_line in ground.py.
 //
 // In the gap before a line it finds the first pixel of clear ground and does two long
 // divisions there. Along the line it only adds, compares and corrects.
@@ -18,9 +18,13 @@ module ground (
     input  wire signed [21:0] d_line,
     input  wire signed [25:0] e_line,
     input  wire signed [25:0] n_line,
+    input  wire        [ 6:0] east,         // position in steps of 2 squares
+    input  wire        [ 6:0] north,
     output wire               show,         // for pixel x: colour or sky, not haze
     output wire               sky,
-    output wire               light
+    output wire               light,
+    output wire               runway,
+    output wire               white
 );
 
   // ---- order of work in the gap: 5 phases of 29 clocks, ending at the last clock ---------
@@ -103,10 +107,38 @@ module ground (
   wire step_bit = step[place > 5'd16 ? 5'd16 : place];
   wire divide = dividing && (signs || bits);
   wire along = !busy && !hazy;
-  wire e_negative, n_negative;
+  wire signed [21:0] e_remainder, n_remainder;
+  wire [7:0] e_count, n_count;
 
-  quotient e_quotient (clk, rst_n, divide && !phase[1], along, signs, value[25], step_bit, d_next, d_dx, e_negative);
-  quotient n_quotient (clk, rst_n, divide && phase[1], along, signs, value[25], step_bit, d_next, d_dx, n_negative);
+  quotient e_quotient (clk, rst_n, divide && !phase[1], along, signs, value[25], step_bit, d_next, d_dx, e_remainder, e_count);
+  quotient n_quotient (clk, rst_n, divide && phase[1], along, signs, value[25], step_bit, d_next, d_dx, n_remainder, n_count);
+
+  // The square that pixel x shows, counted from the start of the runway.
+  wire [7:0] e_square = e_count + {east, 1'b0} - {7'd0, e_remainder[21]};
+  wire [7:0] n_square = n_count + {north, 1'b0} - {7'd0, n_remainder[21]};
+
+  // ---- runway ------------------------------------------------------------------------------
+
+  // Which sixteenth of the runway's width this is: four more places of E / D.
+  function [3:0] sixteenth(input signed [21:0] remainder, input signed [21:0] d);
+    reg signed [21:0] left;
+    integer i;
+    begin
+      left = remainder;
+      for (i = 3; i >= 0; i = i - 1) begin
+        left = {left[20:0], 1'b0} + (left[21] ? d : ~d) + {21'd0, !left[21]};
+        sixteenth[i] = !left[21];
+      end
+    end
+  endfunction
+  wire [3:0] part = sixteenth(e_remainder, d);
+
+  // Eight bars on the first and last square, the same from both sides. Between them the
+  // centre line, one square on and one off.
+  wire bars = n_square[4:0] == 5'd0 || n_square[4:0] == 5'd31;
+  assign runway = e_square == 8'd0 && n_square[7:5] == 3'd0;
+  wire _unused = &{n_remainder[20:0], 1'b0};
+  assign white = bars ? part[3] == part[0] : !n_square[0] && (part == 4'd7 || part == 4'd8);
 
   // ---- colour ------------------------------------------------------------------------------
 
@@ -118,8 +150,7 @@ module ground (
 
   assign sky = d[21];
   assign show = distance >= $signed({3'b0, threshold});
-  // Both quotients are odd after the divisions and both change by one per pixel.
-  assign light = e_negative ^ n_negative;
+  assign light = e_square[0] ^ n_square[0];
 
 endmodule
 
@@ -127,7 +158,7 @@ endmodule
 // Keeps value / d as a remainder between -d and d while both change in fixed steps. Every
 // clock adds or takes away one d, so the quotient is always odd after a division and
 // changes by one per pixel. The number of whole squares is one less if the remainder is
-// negative.
+// negative. `count` is the quotient modulo 256.
 module quotient (
     input  wire               clk,
     input  wire               rst_n,
@@ -138,12 +169,11 @@ module quotient (
     input  wire               step_bit,
     input  wire signed [21:0] d,            // for the pixel being moved to
     input  wire signed [12:0] d_step,
-    output wire               negative
+    output reg signed  [21:0] remainder,
+    output reg         [ 7:0] count
 );
 
-  reg signed [21:0] remainder;
   reg signed [18:0] step;                   // change of the remainder per pixel
-  assign negative = remainder[21];
 
   wire signed [22:0] along_row = remainder + step;
   wire signed [22:0] moved = !divide ? along_row : signs ? {23{value_bit}} : {remainder, value_bit};
@@ -160,9 +190,13 @@ module quotient (
     if (!rst_n) begin
       remainder <= 22'sd0;
       step <= 19'sd0;
+      count <= 8'd0;
     end else if (divide || along) begin
       remainder <= moved[21:0] + d_other + minus;
       step <= step_moved + step_other + minus;
+      // Each d taken away is one more, each d added one less: 2 * count + 1 or - 1 while
+      // dividing, count + 1 or - 1 along the line.
+      count <= divide ? {count[6:1], minus, 1'b1} : minus ? count + 8'd1 : count - 8'd1;
     end
 
 endmodule

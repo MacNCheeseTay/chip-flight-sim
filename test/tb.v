@@ -15,7 +15,7 @@ module tb;
   );
   always #20 clk = ~clk;
 
-  reg [89:0] pose;
+  reg [103:0] pose;
   reg [8*200-1:0] name;
   integer i, file, x = 0, y = 0, clocks = 0, skip = 0;
   reg hsync_was = 1, vsync_was = 1, drawing = 0;
@@ -65,7 +65,7 @@ module tb;
       repeat (100 * 800) @(negedge clk);
     end
     // The spare inputs get noise, which must not matter.
-    if (!$test$plusargs("still")) for (i = 89; i >= 0; i = i - 1) begin
+    if (!$test$plusargs("still")) for (i = 103; i >= 0; i = i - 1) begin
       ui_in = {$random, 1'b0, pose[i]};
       repeat (3) @(negedge clk);
       ui_in[1] = 1;
