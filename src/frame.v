@@ -328,7 +328,7 @@ module frame (
   // ---- movement of the aircraft ----------------------------------------------------------
 
   // East, north and up, then for the heading a sixteenth of how far the right wing is down.
-  assign flying = busy && op == FLY;
+  assign flying = op == FLY;
   assign movement = pass[1:0] == 2'd0 ? y[0] : pass[1:0] == 2'd1 ? x[0] : pass[1:0] == 2'd2 ? t[0] : d_step_bit;
 
   // ---- a: products and sums ---------------------------------------------------------------

@@ -1,8 +1,8 @@
 // A flight simulator at 640 x 480, 60 pictures a second, with no processor, no picture
 // memory and no program. Clock: 25.175 MHz.
 //
-// ui[4] latch, ui[5] clock and ui[6] data of a gamepad board. With ui[7] high the same
-// clock and data pins set the state of the aircraft instead (docs/info.md has the order).
+// ui[4] latch, ui[5] clock and ui[6] data of a gamepad board. Bits sent while the latch is
+// high set the state of the aircraft instead (docs/info.md has the order).
 // uo drives a Tiny VGA board.
 
 `default_nettype none
@@ -47,8 +47,8 @@ module tt_um_macncheesetay_banked_ground (
 
   flight flight (
       .clk(clk), .rst_n(rst_n),
-      .pad_latch(ui_in[4]), .pad_clock(ui_in[5]), .pad_data(ui_in[6]), .load(ui_in[7]),
-      .start_frame(start_frame), .flying(flying), .pass(pass[2:0]), .n(n), .movement(movement),
+      .pad_latch(ui_in[4]), .pad_clock(ui_in[5]), .pad_data(ui_in[6]),
+      .flying(flying), .pass(pass[2:0]), .n(n), .movement(movement),
       .state(state), .crashed(crashed)
   );
 
@@ -92,6 +92,6 @@ module tt_um_macncheesetay_banked_ground (
 
   assign uio_out = 8'd0;
   assign uio_oe = 8'd0;
-  wire _unused = &{ena, ui_in[3:0], uio_in, pass[5:3], 1'b0};
+  wire _unused = &{ena, ui_in[7], ui_in[3:0], uio_in, pass[5:3], 1'b0};
 
 endmodule

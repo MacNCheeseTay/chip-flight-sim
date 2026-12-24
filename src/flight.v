@@ -2,9 +2,10 @@
 // flight.py.
 //
 // The gamepad board sends 12 bits for each gamepad, then a pulse on the latch pin, and may
-// do so at any time. The state of the aircraft is a chain of 112 bits and two flags. To
-// move, the chain turns one full circle, lowest bit first, and every word in it meets one
-// adder on the way.
+// do so at any time. It never sends bits during the pulse: those set the state for tests.
+//
+// The state of the aircraft is a chain of 112 bits and two flags. To move, the chain turns
+// one full circle, lowest bit first, and every word in it meets one adder on the way.
 
 `default_nettype none
 
@@ -14,8 +15,6 @@ module flight (
     input  wire         pad_latch,
     input  wire         pad_clock,
     input  wire         pad_data,
-    input  wire         load,           // the pad's bits go into the state, not the buttons
-    input  wire         start_frame,    // one clock: the buttons now hold still until done
     input  wire         flying,         // turn the chain
     input  wire [  2:0] pass,           // the word that meets the adder
     input  wire [  4:0] n,              // bit number within the pass
@@ -34,31 +33,30 @@ module flight (
 
   // ---- gamepad ------------------------------------------------------------------------
 
-  reg [2:0] latch, clock;
-  reg [1:0] data;
+  reg [2:0] clock;
+  reg [1:0] latch, data;
   reg [8:0] report;             // start, up, down, left, right, and four that are not used
-  reg       complete;
   reg       start, up, down, left, right;
 
   wire tick = clock[2:1] == 2'b01;
+  wire load = latch[1];                 // bits sent with the latch high go into the state
 
   always @(posedge clk or negedge rst_n)
     if (!rst_n) begin
-      latch <= 3'b111;                  // so a pin that rests high is not an edge
-      clock <= 3'b111;
+      latch <= 2'b00;
+      clock <= 3'b111;                  // so a pin that rests high is not an edge
       data <= 2'b00;
       report <= 9'd0;
-      complete <= 1'b0;
       {start, up, down, left, right} <= 5'd0;
     end else begin
-      latch <= {latch[1:0], pad_latch};
+      latch <= {latch[0], pad_latch};
       clock <= {clock[1:0], pad_clock};
       data <= {data[0], pad_data};
       if (tick && !load) report <= {report[7:0], data[1]};
-      if (tick && !load) complete <= 1'b0;
-      else if (latch[2:1] == 2'b01) complete <= 1'b1;
-      // Without a gamepad every bit is 1. Up and down together then mean no button.
-      if (start_frame && complete)
+      // Without a gamepad every bit is 1. Up and down together then mean no button. The
+      // buttons hold still during a move. That takes 7.5 us and the board's pulse lasts 10,
+      // so no report is lost.
+      if (latch[1] && !flying)
         {start, up, down, left, right} <= report[7] && report[6] ? 5'd0 : report[8:4];
     end
 
@@ -73,7 +71,7 @@ module flight (
   wire [4:0] rate = pass == PITCH ? 5'd12 : 5'd13;      // bit 6 or 7: 64 or 128 a picture
 
   // After landing the nose and the wings lose an eighth of their angle every picture. That
-  // bit is three places ahead in the chain. The angles are small then, so the highest five
+  // bit is three places ahead in the chain. The angles are small then, so the highest four
   // bits are all the sign.
   wire eighth = n < 5'd19 ? state[3] : state[0];
 
@@ -92,21 +90,21 @@ module flight (
   wire turns = flying && n >= 5'd6 && n < (pass <= NORTH ? 5'd26 : pass <= ROLL ? 5'd22 : 5'd14);
   wire sum = state[0] ^ moves ^ carry;
 
-  // Pressing start puts these numbers in: east 2048, north -65536, height 8192, speed 160.
-  wire fresh = pass == EAST ? n == 5'd17 : pass == NORTH ? n >= 5'd22 : pass == HEIGHT ? n == 5'd19 :
+  // Pressing start puts these numbers in: east 2048, north -32768, height 8192, speed 160.
+  wire fresh = pass == EAST ? n == 5'd17 : pass == NORTH ? n >= 5'd21 : pass == HEIGHT ? n == 5'd19 :
       pass > ROLL && (n == 5'd11 || n == 5'd13);
 
   // ---- landing ----------------------------------------------------------------------------
 
   wire low = height[15:9] == 7'd0 && !(height[8] && height[7]);          // below 384
   wire over_runway = east[19:12] == 8'd0 && north[19:17] == 3'd0;
-  wire level = (&pitch[15:10] || !(|pitch[15:10])) && (&roll[15:11] || !(|roll[15:11]));
-  wire _unused = &{east[11:0], north[16:0], height[6:0], pitch[9:0], roll[10:0], 1'b0};
+  wire level = (&pitch[15:11] || !(|pitch[15:11])) && (&roll[15:12] || !(|roll[15:12]));
+  wire _unused = &{east[11:0], north[16:0], height[6:0], pitch[10:0], roll[11:0], 1'b0};
   wire flown = flying && pass > ROLL && n == 5'd26;
 
   always @(posedge clk or negedge rst_n)
     if (!rst_n) begin
-      state <= {8'd160, 48'd0, 16'd8192, -20'sd65536, 20'd2048};
+      state <= {8'd160, 48'd0, 16'd8192, -20'sd32768, 20'd2048};
       {crashed, landed} <= 2'b00;
       still <= 1'b0;
       carry <= 1'b0;

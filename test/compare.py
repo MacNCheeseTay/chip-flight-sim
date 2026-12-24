@@ -125,15 +125,16 @@ def random_state(rng):
         height = rng.randrange(*rng.choice(((384, 1100), (1100, 65200), (65200, 65536))))
         return f.State(rng.randrange(1 << 20), rng.randrange(1 << 20), height, turn(), turn(), turn(),
                        rng.randrange(256), 0, rng.randrange(8) == 0)
-    # Just above the runway or beside it, or already on it. Every third one is somewhere, or
+    # Just above the runway or beside it, or already on it. Every other one is somewhere, or
     # tilted in a way, that would look right if one bit got lost.
     tilt = lambda limit: rng.choice((rng.randrange(-limit - 300, limit + 300), limit, limit - 1, -limit, -limit - 1))
-    east, north, roll = rng.choice(((1 << 19, 0, 0), (0, 1 << rng.randrange(17, 20), 0), (0, 0, 1 << 15), *[(0, 0, 0)] * 6))
+    east, north, roll = rng.choice(((1 << 19, 0, 0), (0, 1 << 17, 0), (0, 1 << 18, 0), (0, 1 << 19, 0), (0, 0, 1 << 15),
+                                    *[(0, 0, 0)] * 5))
     landed = rng.randrange(4) == 0
     return f.State(rng.randrange(-300, 4400) ^ east, rng.randrange(-300, 33 << 12) ^ north,
                    rng.randrange(257, 384) if landed else rng.randrange(384, 388), tilt(2000),
-                   tilt(1024) if landed else rng.choice((-1024, -1025, -1088, -rng.randrange(1000))),
-                   tilt(2048) ^ (0 if landed else roll), rng.randrange(256), landed, 0)
+                   tilt(2048) if landed else rng.choice((-2048, -2049, -2112, -rng.randrange(1000))),
+                   tilt(4096) ^ (0 if landed else roll), rng.randrange(256), landed, 0)
 
 
 def moves(seed):

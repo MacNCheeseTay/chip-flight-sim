@@ -27,7 +27,7 @@ pinout:
   ui[4]: "gamepad latch"
   ui[5]: "gamepad clock"
   ui[6]: "gamepad data"
-  ui[7]: "load state"
+  ui[7]: ""
 
   # Outputs
   uo[0]: "R1"

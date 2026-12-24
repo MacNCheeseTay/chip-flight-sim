@@ -55,8 +55,8 @@ def check_flight():
     touch = f.START._replace(north=2000, height=f.LOW, pitch=-900 & 65535)
     ends = lambda **change: f.fly(touch._replace(**change), f.Buttons(), 0)[-2:]
     assert ends() == (1, 0) and ends(height=1000) == (0, 0)
-    assert ends(roll=2047) == ends(roll=-2048 & 65535) == ends(pitch=-1024 & 65535) == (1, 0)
-    assert ends(roll=2048) == ends(roll=-2049 & 65535) == ends(pitch=-1025 & 65535) == (0, 1)
+    assert ends(roll=4095) == ends(roll=-4096 & 65535) == ends(pitch=-2048 & 65535) == (1, 0)
+    assert ends(roll=4096) == ends(roll=-4097 & 65535) == ends(pitch=-2049 & 65535) == (0, 1)
     assert ends(east=4095) == ends(north=(32 << 12) - 81) == (1, 0)
     assert ends(east=4096) == ends(north=-100 & f.WORLD) == ends(north=32 << 12) == (0, 1)
 

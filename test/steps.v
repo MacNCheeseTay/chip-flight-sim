@@ -56,6 +56,9 @@ module steps;
     end
   endtask
 
+  // A move that never starts or ends must fail, not hang.
+  initial #30_000_000 $finish;
+
   initial begin
     if (!$value$plusargs("in=%s", in) || !$value$plusargs("out=%s", out)) $finish;
     lines = $fopen(in, "r");
@@ -65,17 +68,15 @@ module steps;
     while ($fscanf(lines, "%h %h %h", state, lean, report) == 3) begin
       send(report, 12);
       latch;
-      start;
-      stop;
       // The chip has the buttons now. Neither half a report before the move nor a whole one
       // during it may change them.
       send(~report, 5);
       {dut.flight.crashed, dut.flight.landed, dut.flight.state} = state;
       dut.frame.d_dx = lean;
       start;
+      wait (dut.flying);
       send(~report, 12);
       latch;
-      wait (dut.flying);
       wait (!dut.flying);
       @(negedge clk);
       stop;

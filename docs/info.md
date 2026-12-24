@@ -15,7 +15,17 @@ Between two pictures the aircraft moves. Its position, angles and speed are one 
 
 ## How to test
 
-Run the clock at 25.175 MHz. Connect a Tiny VGA board to the outputs and a gamepad board to the inputs, and keep `ui[7]` low. After reset you are 16 squares before the runway, 2 squares high and in line with it.
+Connect a Tiny VGA board to the outputs and a gamepad board to the inputs, and run the clock at 25.175 MHz. On the Tiny Tapeout demo board, turn all input switches off and let the gamepad board drive the inputs. Set the mode first, because changing it stops the clock:
+
+```python
+from ttboard.mode import RPMode
+tt.mode = RPMode.ASIC_MANUAL_INPUTS
+tt.shuttle.tt_um_macncheesetay_banked_ground.enable()
+```
+
+These steps come from the demo board's firmware and have not been tried on a board yet.
+
+After reset you are 8 squares before the runway, 2 squares high and in line with it.
 
 | Button | Effect |
 |---|---|
@@ -24,17 +34,17 @@ Run the clock at 25.175 MHz. Connect a Tiny VGA board to the outputs and a gamep
 | up | nose down |
 | start | back to the beginning |
 
-There is no throttle: the speed is fixed. Hold up for about a second to put the nose 5 degrees down, and wait. Just above the runway, hold down until the nose is almost level. You land if you touch the runway with the nose within 5.6 degrees of level and the wings within 11 degrees. The aircraft then rolls to a stop. Anywhere else, or steeper, you crash: the sky turns red until you press start.
+There is no throttle: the speed is fixed. Hold up for a quarter of a second to put the nose 5 degrees down, and wait. With the nose level you stay at the same height and never come down. You land if you touch the runway with the nose within 11 degrees of level and the wings within 22 degrees, and then roll to a stop. Anywhere else, or steeper, you crash: the sky turns red until you press start.
 
 ### Setting the state
 
-For tests, 114 bits can be put straight into the aircraft. With `ui[7]` high, send them on `ui[6]`, lowest bit of each value first, each taken on a rising edge of `ui[5]`. Hold each level for at least 3 clocks. Send them while a picture is being drawn, which spoils that one picture: the chip uses the state from line 480 to line 509.
+For tests, 114 bits can be put straight into the aircraft. With `ui[4]` high, send them on `ui[6]`, lowest bit of each value first, each taken on a rising edge of `ui[5]`. Hold each level for at least 3 clocks. Send them while a picture is being drawn, which spoils that one picture: the chip uses the state from line 480 to line 509.
 
 | Order | Bits | Value | Unit |
 |---|---|---|---|
 | 1 | 20 | east | 1/4096 of a square |
 | 2 | 20 | north | 1/4096 of a square |
-| 3 | 16 | height, at least 256 | 1/4096 of a square |
+| 3 | 16 | height, at least 384, or 256 if landed or crashed | 1/4096 of a square |
 | 4 | 16 | heading, clockwise from north | 1/65536 of a turn |
 | 5 | 16 | pitch, nose up is positive | 1/65536 of a turn |
 | 6 | 16 | roll, right wing down is positive | 1/65536 of a turn |
@@ -47,4 +57,4 @@ The world repeats every 256 squares. The runway is square 0 to the east and squa
 ## External hardware
 
 - [Tiny VGA](https://github.com/mole99/tiny-vga) board on the output pins, and a VGA monitor.
-- [Gamepad PMOD](https://github.com/psychogenic/gamepad-pmod) on the input pins, with a SNES gamepad in its first socket.
+- [Gamepad PMOD](https://github.com/psychogenic/gamepad-pmod) on the input pins, with one SNES gamepad, in either socket.

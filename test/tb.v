@@ -62,7 +62,7 @@ module tb;
   task send(input value);
     begin
       // The spare inputs get noise, which must not matter.
-      ui_in[3:0] = $random;
+      {ui_in[7], ui_in[3:0]} = $random;
       ui_in[6:5] = {value, 1'b0};
       repeat (3) @(negedge clk);
       ui_in[5] = 1;
@@ -85,9 +85,9 @@ module tb;
       ui_in[4] = 0;
     end
     if ($value$plusargs("state=%h", state)) begin
-      ui_in[7] = 1;
+      ui_in[4] = 1;
       for (i = 0; i < 114; i = i + 1) send(state[i]);
-      ui_in[7] = 0;
+      ui_in[4] = 0;
     end
   end
 endmodule

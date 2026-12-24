@@ -41,8 +41,8 @@ class Buttons(NamedTuple):
     start: bool = False
 
 
-# Level, 2 squares high, 16 squares before the runway and in line with it.
-START = State(2048, -65536 & WORLD, 8192, 0, 0, 0, 160, 0, 0)
+# Level, 2 squares high, 8 squares before the runway and in line with it.
+START = State(2048, -32768 & WORLD, 8192, 0, 0, 0, 160, 0, 0)
 
 
 def signed(angle):
@@ -78,7 +78,7 @@ def fly(state, buttons, lean):
     pitch += PITCH_RATE * (buttons.down - buttons.up)
     roll += ROLL_RATE * (buttons.right - buttons.left)
     low = height < LOW
-    level = -1024 <= signed(pitch) < 1024 and -2048 <= signed(roll) < 2048
+    level = -2048 <= signed(pitch) < 2048 and -4096 <= signed(roll) < 4096
     good = level and east < 4096 and north < g.RUNWAY_LENGTH * 4096
     return State(east, north, height, heading, pitch & 65535, roll & 65535, speed,
                  int(low and good), int(low and not good))
