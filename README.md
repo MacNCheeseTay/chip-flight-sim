@@ -25,4 +25,4 @@ The first needs numpy. The second needs Icarus Verilog on the path.
 
 ## Earlier work
 
-[Explorer](https://github.com/sylefeb/tt07-explorer) by Sylvain Lefebvre flies over voxel terrain in pure logic, with an external memory chip. [First Person Driving Game](https://github.com/Yamin-D/tt-first-person-driving-game) draws a road at 640x480 with one division per line and checks it against a bit-exact model.
+[a1k0n's TT08 demo](https://github.com/a1k0n/tt08-vgademo) draws a level plane with one division per line. [Explorer](https://github.com/sylefeb/tt07-explorer) by Sylvain Lefebvre flies over voxel terrain in pure logic, with an external memory chip. [First Person Driving Game](https://github.com/Yamin-D/tt-first-person-driving-game) draws a road at 640x480 with one division per line and checks it against a bit-exact model.

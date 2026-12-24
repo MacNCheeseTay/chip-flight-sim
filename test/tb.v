@@ -1,6 +1,7 @@
 // Sends a pose and writes the next picture as a monitor would see it: the position on
 // screen comes only from the sync pulses. The pose goes out straight after reset, or with
 // +late while the first picture is being drawn, and then the second picture is written.
+// With +still no pose is sent, and the inputs rest high.
 `default_nettype none
 `timescale 1ns / 1ps
 
@@ -9,7 +10,7 @@ module tb;
   reg [7:0] ui_in = 0;
   wire [7:0] uo_out, uio_out, uio_oe;
   tt_um_macncheesetay_banked_ground dut (
-      .ui_in(ui_in), .uo_out(uo_out), .uio_in(8'd0), .uio_out(uio_out), .uio_oe(uio_oe),
+      .ui_in(ui_in), .uo_out(uo_out), .uio_in(ui_in), .uio_out(uio_out), .uio_oe(uio_oe),
       .ena(1'b1), .clk(clk), .rst_n(rst_n)
   );
   always #20 clk = ~clk;
@@ -38,6 +39,11 @@ module tb;
     clocks = clocks + 1;
     hsync_was = uo_out[7];
     vsync_was = uo_out[3];
+    if (drawing && (uo_out[7] !== !(x >= 656 && x < 752) || uo_out[3] !== (y >= 492 - 525)
+        || ^uo_out === 1'bx || {uio_out, uio_oe} !== 16'd0)) begin
+      $display("wrong sync, unknown output or driven spare pin at %0d,%0d", x, y);
+      $finish;
+    end
     if (drawing && y >= 0 && y < 480 && x < 640) $fwrite(file, "%c",
         {2'b01, uo_out[0], uo_out[4], uo_out[1], uo_out[5], uo_out[2], uo_out[6]});
     else if (drawing && {uo_out[0], uo_out[4], uo_out[1], uo_out[5], uo_out[2], uo_out[6]} !== 6'd0) begin
@@ -46,7 +52,10 @@ module tb;
     end
   end
 
+  initial #(3 * 420_000 * 40) $finish;    // three pictures: the sync pulses have failed
+
   initial begin
+    if ($test$plusargs("still")) ui_in = 8'hff;
     if (!$value$plusargs("pose=%h", pose) || !$value$plusargs("out=%s", name)) $finish;
     file = $fopen(name, "wb");
     repeat (5) @(negedge clk);
@@ -55,13 +64,12 @@ module tb;
       skip = 1;
       repeat (100 * 800) @(negedge clk);
     end
-    for (i = 89; i >= 0; i = i - 1) begin
-      ui_in[0] = pose[i];
-      ui_in[1] = 0;
+    // The spare inputs get noise, which must not matter.
+    if (!$test$plusargs("still")) for (i = 89; i >= 0; i = i - 1) begin
+      ui_in = {$random, 1'b0, pose[i]};
       repeat (3) @(negedge clk);
       ui_in[1] = 1;
       repeat (3) @(negedge clk);
     end
-    ui_in = 0;
   end
 endmodule

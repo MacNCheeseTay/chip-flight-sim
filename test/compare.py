@@ -17,13 +17,20 @@ import ground as g  # noqa: E402
 BUILD = HERE / "sim_build"
 RGB = {g.SKY: 0b011011, g.HAZE: 0b101111, g.DARK: 0b000100, g.LIGHT: 0b011000}
 
-# Corners of the allowed range, and lines that run along the edge of the haze.
+# First the view after reset. Then corners of the allowed range, lines that run along the
+# edge of the haze, and views that need the top bit or the last rounding of some number.
 POSES = [
     g.Pose(0, 0, 4096, 3641, -1092, 8192), g.Pose(8191, 8191, 65535, 0, 0, 16384),
     g.Pose(1, 8190, 256, 65535, 16384, 32768), g.Pose(4095, 4096, 65535, 16384, -16384, 0),
     g.Pose(33454, 13040, 304, 26758, -7172, 22192), g.Pose(58496, 60988, 1224, 54578, -5648, 20733),
     g.Pose(2122, 8108, 256, 20943, -11590, 32635), g.Pose(100, 200, 9000, 49152, -900, 65535),
+    g.Pose(34125, 44503, 326, 56303, 32423, 21705), g.Pose(65404, 49700, 277, 21359, 64728, 55727),
+    g.Pose(4095, 4096, 65535, 32770, 32768, 32766), g.Pose(29006, 44697, 14570, 32587, 34977, 56978),
+    g.Pose(0, 8190, 65535, 32768, 49150, 16381), g.Pose(49901, 9490, 334, 45698, 31958, 2255),
+    g.Pose(8191, 8190, 257, 16381, 0, 49155), g.Pose(7580, 840, 61853, 10592, -622, 25962),
+    g.Pose(18335, 20563, 294, 64745, 2415, 10893), g.Pose(4095, 0, 65535, 16382, 32767, 16386),
 ]
+HOW = {POSES[0]: ["+still"], POSES[1]: ["+late"]}
 
 
 def random_pose(rng):
@@ -53,8 +60,7 @@ def build():
 def view(job):
     number, pose = job
     out = BUILD / f"{number}.bin"
-    late = ["+late"] if pose == POSES[0] else []
-    log = subprocess.run(["vvp", BUILD / "tb.vvp", f"+pose={pose_bits(pose):x}", f"+out={out.as_posix()}", *late],
+    log = subprocess.run(["vvp", BUILD / "tb.vvp", f"+pose={pose_bits(pose):x}", f"+out={out.as_posix()}", *HOW.get(pose, [])],
                          capture_output=True, text=True, check=True).stdout
     assert "clocks per picture 420000" in log, log
     drawn, wanted = out.read_bytes(), g.render(pose)
@@ -68,7 +74,7 @@ if __name__ == "__main__":
     rng = random.Random(count)
     poses = POSES + [random_pose(rng) for _ in range(count)]
     if os.environ.get("GATES") == "yes":
-        poses = POSES[4:6]              # thousands of cells make this many times slower
+        poses = [POSES[0], *POSES[4:6]]     # thousands of cells make this many times slower
     build()
     failed = 0
     with ThreadPoolExecutor(os.cpu_count()) as pool:

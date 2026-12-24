@@ -41,7 +41,7 @@ module frame (
   localparam BEGIN = 3'd4;    // 5 passes: value at the top left pixel
   localparam TIMES325 = 3'd5; // 4 passes: a = 325 * height
   localparam ROOT = 3'd6;     // 21 passes: haze = 64 * sqrt(a)
-  localparam LINE = 3'd7;     // 1 pass:   step the line values
+  localparam LINE = 3'd7;     // 3 passes: step the line values, D then E then N
 
   localparam ZERO = 3'd0, ONE = 3'd1, HEIGHT = 3'd2, X = 3'd3, Y = 3'd4, T = 3'd5;
   localparam PITCH = 2'd0, ROLL = 2'd1, HEADING = 2'd2;
@@ -101,7 +101,7 @@ module frame (
       5'd28: begin op = BEGIN; axis = AXIS_N; end
       5'd29: op = TIMES325;
       5'd30: op = ROOT;
-      default: op = LINE;
+      default: begin op = LINE; axis = pass[1:0]; end
     endcase
   end
 
@@ -112,6 +112,7 @@ module frame (
     BEGIN: last_pass = 6'd4;
     TIMES325: last_pass = 6'd3;
     ROOT: last_pass = 6'd20;
+    LINE: last_pass = 6'd2;
     default: last_pass = 6'd0;
   endcase
 
@@ -144,7 +145,6 @@ module frame (
   reg [26:0] x, y, z, a, t;
   reg x_sign, y_sign, minus_held;
   reg x_carry, y_carry, z_carry, a_carry, round_carry;
-  reg d_carry, e_carry, n_carry;
 
   wire first_bit = n == 5'd0;
   wire turning = op == TURN && pass[5:4] == 2'd0;
@@ -230,15 +230,19 @@ module frame (
   wire remainder_bit = first_bit ? pair_low : n == 5'd1 ? pair_high : x_later;
   wire result_bit = first_bit || (n == 5'd1 ? minus : haze_moves && haze_new);
 
-  always @(posedge clk) begin
-    if (pair_here && n[0]) pair_high <= t_new;
-    if (pair_here && !n[0]) pair_low <= t_new;
-    if (pass >= 6'd13 && n == 5'd1) {pair_high, pair_low} <= 2'b00;
-    x_late <= x[0];
-    x_later <= x_late;
-    haze_late <= haze[0];
-    if (haze_moves) haze <= {haze_new, haze[18:1]};
-  end
+  always @(posedge clk or negedge rst_n)
+    if (!rst_n) begin
+      {pair_high, pair_low, x_late, x_later, haze_late} <= 5'd0;
+      haze <= 19'd0;
+    end else begin
+      if (pair_here && n[0]) pair_high <= t_new;
+      if (pair_here && !n[0]) pair_low <= t_new;
+      if (pass >= 6'd13 && n == 5'd1) {pair_high, pair_low} <= 2'b00;
+      x_late <= x[0];
+      x_later <= x_late;
+      haze_late <= haze[0];
+      if (haze_moves) haze <= {haze_new, haze[18:1]};
+    end
 
   // ---- x, y and t ---------------------------------------------------------------------
 
@@ -296,9 +300,9 @@ module frame (
   wire use_dy = stepping || (op == BEGIN ? pass[2:0] >= 3'd3 : op == SAVE && axis == AXIS_D ? step[0] : up);
   wire use_step = stepping || op == BEGIN && pass != 6'd0 || op == SAVE || op == MUL && step < 5'd18;
   wire [1:0] step_axis = op == MUL ? AXIS_D : axis;
-  wire move_d = busy && use_step && (stepping || step_axis == AXIS_D) && entered && place < 5'd13;
-  wire move_e = busy && use_step && (stepping || step_axis == AXIS_E) && entered && place < 5'd17;
-  wire move_n = busy && use_step && (stepping || step_axis == AXIS_N) && entered && place < 5'd17;
+  wire move_d = busy && use_step && step_axis == AXIS_D && entered && place < 5'd13;
+  wire move_e = busy && use_step && step_axis == AXIS_E && entered && place < 5'd17;
+  wire move_n = busy && use_step && step_axis == AXIS_N && entered && place < 5'd17;
 
   wire d_step_bit = entered && (place < 5'd13 ? (use_dy ? d_dy[0] : d_dx[0]) : (use_dy ? d_dy[12] : d_dx[12]));
   wire e_step_bit = entered && (place < 5'd17 ? (use_dy ? e_dy[0] : e_dx[0]) : (use_dy ? e_dy[16] : e_dx[16]));
@@ -342,6 +346,10 @@ module frame (
         a_keep = pass != 6'd0 && a[0];
         a_other = height_bit;
       end
+      LINE: begin
+        a_keep = axis == AXIS_D ? d_line[0] : axis == AXIS_E ? e_line[0] : n_line[0];
+        a_other = step_bit;
+      end
       default: ;
     endcase
   end
@@ -359,44 +367,46 @@ module frame (
   // ---- line values ------------------------------------------------------------------------
 
   wire fill_line = op == BEGIN && pass[2];
-  wire d_line_moves = busy && n < 5'd22 && (stepping || fill_line && axis == AXIS_D);
-  wire e_line_moves = busy && n < 5'd26 && (stepping || fill_line && axis == AXIS_E);
-  wire n_line_moves = busy && n < 5'd26 && (stepping || fill_line && axis == AXIS_N);
-  wire d_carry_in = !first_bit && d_carry;
-  wire e_carry_in = !first_bit && e_carry;
-  wire n_carry_in = !first_bit && n_carry;
+  wire d_line_moves = busy && n < 5'd22 && (stepping || fill_line) && axis == AXIS_D;
+  wire e_line_moves = busy && n < 5'd26 && (stepping || fill_line) && axis == AXIS_E;
+  wire n_line_moves = busy && n < 5'd26 && (stepping || fill_line) && axis == AXIS_N;
 
-  always @(posedge clk) begin
-    if (first_bit) begin
-      x_sign <= x[26];
-      y_sign <= y[26];
+  always @(posedge clk or negedge rst_n)
+    if (!rst_n) begin
+      {x, y, z, a, t} <= 135'd0;
+      {x_sign, y_sign, minus_held} <= 3'd0;
+      {x_carry, y_carry, z_carry, a_carry, round_carry} <= 5'd0;
+      {d_dx, e_dx, n_dx} <= 47'd0;
+      {d_dy, e_dy, n_dy} <= 47'd0;
+      {d_line, e_line, n_line} <= 74'd0;
+    end else begin
+      if (first_bit) begin
+        x_sign <= x[26];
+        y_sign <= y[26];
+      end
+      minus_held <= minus;
+
+      x <= {x_keep ^ x_in ^ x_carry_in, x[26:1]};
+      y <= {y_keep ^ y_in ^ y_carry_in, y[26:1]};
+      z <= {z_new, z[26:1]};
+      a <= {a_new, a[26:1]};
+      t <= {t_new, t[26:1]};
+      x_carry <= x_keep & x_in | x_carry_in & (x_keep | x_in);
+      y_carry <= y_keep & y_in | y_carry_in & (y_keep | y_in);
+      z_carry <= z_keep & z_other | z_carry_in & (z_keep | z_other);
+      a_carry <= a_keep & a_in | a_carry_in & (a_keep | a_in);
+      round_carry <= round_keep & round_other | round_carry_in & (round_keep | round_other);
+
+      if (move_d && !use_dy) d_dx <= {op == SAVE ? rounded : d_dx[0], d_dx[12:1]};
+      if (move_d && use_dy) d_dy <= {op == SAVE ? rounded : d_dy[0], d_dy[12:1]};
+      if (move_e && !use_dy) e_dx <= {op == SAVE ? rounded : e_dx[0], e_dx[16:1]};
+      if (move_e && use_dy) e_dy <= {op == SAVE ? rounded : e_dy[0], e_dy[16:1]};
+      if (move_n && !use_dy) n_dx <= {op == SAVE ? rounded : n_dx[0], n_dx[16:1]};
+      if (move_n && use_dy) n_dy <= {op == SAVE ? rounded : n_dy[0], n_dy[16:1]};
+
+      if (d_line_moves) d_line <= {a_new, d_line[21:1]};
+      if (e_line_moves) e_line <= {a_new, e_line[25:1]};
+      if (n_line_moves) n_line <= {a_new, n_line[25:1]};
     end
-    minus_held <= minus;
-
-    x <= {x_keep ^ x_in ^ x_carry_in, x[26:1]};
-    y <= {y_keep ^ y_in ^ y_carry_in, y[26:1]};
-    z <= {z_new, z[26:1]};
-    a <= {a_new, a[26:1]};
-    t <= {t_new, t[26:1]};
-    x_carry <= x_keep & x_in | x_carry_in & (x_keep | x_in);
-    y_carry <= y_keep & y_in | y_carry_in & (y_keep | y_in);
-    z_carry <= z_keep & z_other | z_carry_in & (z_keep | z_other);
-    a_carry <= a_keep & a_in | a_carry_in & (a_keep | a_in);
-    round_carry <= round_keep & round_other | round_carry_in & (round_keep | round_other);
-
-    if (move_d && !use_dy) d_dx <= {op == SAVE ? rounded : d_dx[0], d_dx[12:1]};
-    if (move_d && use_dy) d_dy <= {op == SAVE ? rounded : d_dy[0], d_dy[12:1]};
-    if (move_e && !use_dy) e_dx <= {op == SAVE ? rounded : e_dx[0], e_dx[16:1]};
-    if (move_e && use_dy) e_dy <= {op == SAVE ? rounded : e_dy[0], e_dy[16:1]};
-    if (move_n && !use_dy) n_dx <= {op == SAVE ? rounded : n_dx[0], n_dx[16:1]};
-    if (move_n && use_dy) n_dy <= {op == SAVE ? rounded : n_dy[0], n_dy[16:1]};
-
-    if (d_line_moves) d_line <= {stepping ? d_line[0] ^ d_step_bit ^ d_carry_in : a_new, d_line[21:1]};
-    if (e_line_moves) e_line <= {stepping ? e_line[0] ^ e_step_bit ^ e_carry_in : a_new, e_line[25:1]};
-    if (n_line_moves) n_line <= {stepping ? n_line[0] ^ n_step_bit ^ n_carry_in : a_new, n_line[25:1]};
-    d_carry <= d_line[0] & d_step_bit | d_carry_in & (d_line[0] | d_step_bit);
-    e_carry <= e_line[0] & e_step_bit | e_carry_in & (e_line[0] | e_step_bit);
-    n_carry <= n_line[0] & n_step_bit | n_carry_in & (n_line[0] | n_step_bit);
-  end
 
 endmodule

@@ -3,7 +3,7 @@
 //
 // ui[0] pose data, ui[1] pose clock: 90 bits, east first, highest bit first, taken on
 // each rising edge of ui[1]. Send them while the picture is being drawn, not in the
-// gap between pictures. uo drives a Tiny VGA board.
+// gap between pictures (docs/info.md has the exact times). uo drives a Tiny VGA board.
 
 `default_nettype none
 
@@ -31,7 +31,7 @@ module tt_um_macncheesetay_banked_ground (
       {east, north, height} <= {13'd0, 13'd0, 16'd4096};
       {heading, pitch, roll} <= {16'd3641, -16'sd1092, 16'd8192};
       data <= 2'b00;
-      shift <= 3'b000;
+      shift <= 3'b111;                  // so a clock that rests high is not an edge
     end else begin
       data <= {data[0], ui_in[0]};
       shift <= {shift[1:0], ui_in[1]};
@@ -42,8 +42,8 @@ module tt_um_macncheesetay_banked_ground (
 
   // ---- screen timing -------------------------------------------------------------------
 
-  // Starts one line before the gap between pictures, so a pose sent straight after reset
-  // is in time for the first picture.
+  // Starts one line before the gap between pictures, so a pose sent straight after reset,
+  // at up to 4 clocks a level, is in time for the first picture.
   reg [9:0] x, y;
   always @(posedge clk or negedge rst_n)
     if (!rst_n) begin
@@ -88,8 +88,9 @@ module tt_um_macncheesetay_banked_ground (
   wire hsync = !(x >= 10'd656 && x < 10'd752);
   wire vsync = !(y >= 10'd490 && y < 10'd492);
 
-  always @(posedge clk)
-    uo_out <= {hsync, rgb[0], rgb[2], rgb[4], vsync, rgb[1], rgb[3], rgb[5]};
+  always @(posedge clk or negedge rst_n)
+    if (!rst_n) uo_out <= 8'h88;          // black, both syncs idle
+    else uo_out <= {hsync, rgb[0], rgb[2], rgb[4], vsync, rgb[1], rgb[3], rgb[5]};
 
   assign uio_out = 8'd0;
   assign uio_oe = 8'd0;

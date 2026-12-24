@@ -23,85 +23,90 @@ module ground (
     output wire               light
 );
 
-  // ---- order of work in the gap: 4 phases of 28 clocks -------------------------------
+  // ---- order of work in the gap: 5 phases of 29 clocks, ending at the last clock ---------
   // phase 0: find the first clear pixel, and E there      phase 1: divide E by D
   // phase 2: the same for N                               phase 3: divide N by D
+  // phase 4: load D at the left edge, as phase 0 does when there is nothing to skip
 
   reg       busy;
-  reg [1:0] phase;
-  reg [4:0] n;                  // 0: signs, 1 to 26: one bit each from the top, 27: finish
+  reg [2:0] phase;
+  reg [4:0] place;              // 26: signs, 25 to 0: that bit, then 31: fix, 30: add haze
 
   wire finding = busy && !phase[0];
   wire dividing = busy && phase[0];
-  wire signs = n == 5'd0;
-  wire finish = n == 5'd27;
-  wire bits = !signs && !finish;
-  wire [4:0] place = 5'd26 - n;
+  wire bits = !(place[4] && place[3] && place[1]);
+  wire signs = !bits && !place[2];
+  wire fix = !bits && place[2] && place[0];
+  wire add_haze = !bits && place[2] && !place[0];
 
   always @(posedge clk or negedge rst_n)
     if (!rst_n) begin
       busy <= 1'b0;
-      phase <= 2'd0;
-      n <= 5'd0;
-    end else if (!busy) busy <= x == 10'd640;
+      phase <= 3'd0;
+      place <= 5'd26;
+    end else if (!busy) busy <= x == 10'd654;
     else begin
-      n <= finish ? 5'd0 : n + 5'd1;
-      if (finish) phase <= phase + 2'd1;
-      if (finish && phase == 2'd3) busy <= 1'b0;
+      place <= add_haze ? 5'd26 : place - 5'd1;
+      if (add_haze) phase <= phase[2] ? 3'd0 : phase + 3'd1;
+      if (add_haze && phase[2]) busy <= 1'b0;
     end
 
   // ---- D ------------------------------------------------------------------------------
 
   // Long division of (D - haze) at the left edge by the step of D. Its quotient is minus
   // the number of pixels to skip, and its remainder is D - haze at the first clear pixel.
-  // Each quotient bit also takes one step of E or N off `value`, so that ends up right too.
+  // Each clock adds a step if the remainder so far is negative and takes one away if not,
+  // and does the same to E or N in `value`, so that ends up right too.
   // If the left edge is already clear, nothing is taken off.
   reg signed [21:0] d;
   reg signed [25:0] value;
 
   wire signed [21:0] above_haze = (busy ? d_line : d) - $signed({3'b0, haze});
   wire hazy = above_haze[21];
+  wire skip = finding && !phase[2] && hazy && (bits || fix && d[21]);
+  wire minus = skip && !d[21];
 
   reg signed [21:0] d_keep, d_other;
   always @* begin
     d_keep = d;
+    if (finding && signs) d_keep = {22{hazy}};
+    if (finding && bits) d_keep = {d[20:0], above_haze[place > 5'd21 ? 5'd21 : place]};
     d_other = 22'sd0;
-    if (!busy) d_other = d_dx;
-    else if (finding)
-      if (signs) begin
-        d_keep = {22{hazy}};
-        d_other = hazy ? d_dx : 22'sd0;
-      end else if (finish) d_other = {3'b0, haze};
-      else begin
-        d_keep = {d[20:0], above_haze[place > 5'd21 ? 5'd21 : place]};
-        d_other = -d_dx;
-      end
+    if (!busy || skip) d_other = d_dx ^ $signed({13{minus}});
+    if (finding && add_haze) d_other = {3'b0, haze};
   end
-  wire signed [21:0] d_next = d_keep + d_other;
-  wire skip = finding && hazy && (signs || bits && !d_next[21]);
+  wire signed [21:0] d_next = d_keep + d_other + minus;
 
   wire signed [16:0] step = phase[1] ? n_dx : e_dx;
   wire signed [25:0] line_value = phase[1] ? n_line : e_line;
-  wire line_bit = line_value[signs ? 5'd25 : place];
-  wire signed [25:0] value_keep = signs ? {26{line_bit}} : {value[24:0], line_bit};
-  wire signed [25:0] value_step = signs ? step : -step;
+  wire value_bit = line_value[place > 5'd25 ? 5'd25 : place];
 
-  always @(posedge clk)
-    if (busy) begin
-      if (finish && phase == 2'd3) d <= d_line;
-      else if (finding) d <= bits && !skip ? d_keep : d_next;
-      if (finding && !finish) value <= skip ? value_keep + value_step : value_keep;
-      if (dividing && bits) value <= {value[24:0], 1'b0};
-    end else if (x < 10'd640) d <= d_next;
+  reg signed [25:0] value_keep;
+  always @* begin
+    value_keep = value;
+    if (finding && signs) value_keep = {26{value_bit}};
+    if (bits) value_keep = {value[24:0], value_bit};
+  end
+  wire signed [25:0] value_other = skip ? step ^ $signed({17{minus}}) : 26'sd0;
+
+  always @(posedge clk or negedge rst_n)
+    if (!rst_n) begin
+      d <= 22'sd0;
+      value <= 26'sd0;
+    end else begin
+      d <= d_next;
+      value <= value_keep + value_other + minus;
+    end
 
   // ---- E / D and N / D -------------------------------------------------------------------
 
   wire step_bit = step[place > 5'd16 ? 5'd16 : place];
-  wire along = !busy && x < 10'd640 && !hazy;
-  wire e_odd, n_odd;
+  wire divide = dividing && (signs || bits);
+  wire along = !busy && !hazy;
+  wire e_negative, n_negative;
 
-  quotient e_quotient (clk, dividing && !phase[1] && !finish, along, signs, value[25], step_bit, d_next, d_dx, e_odd);
-  quotient n_quotient (clk, dividing && phase[1] && !finish, along, signs, value[25], step_bit, d_next, d_dx, n_odd);
+  quotient e_quotient (clk, rst_n, divide && !phase[1], along, signs, value[25], step_bit, d_next, d_dx, e_negative);
+  quotient n_quotient (clk, rst_n, divide && phase[1], along, signs, value[25], step_bit, d_next, d_dx, n_negative);
 
   // ---- colour ------------------------------------------------------------------------------
 
@@ -113,14 +118,19 @@ module ground (
 
   assign sky = d[21];
   assign show = distance >= $signed({3'b0, threshold});
-  assign light = e_odd ^ n_odd;
+  // Both quotients are odd after the divisions and both change by one per pixel.
+  assign light = e_negative ^ n_negative;
 
 endmodule
 
 
-// Keeps value / d as a remainder and an odd/even bit while both change in fixed steps.
+// Keeps value / d as a remainder between -d and d while both change in fixed steps. Every
+// clock adds or takes away one d, so the quotient is always odd after a division and
+// changes by one per pixel. The number of whole squares is one less if the remainder is
+// negative.
 module quotient (
     input  wire               clk,
+    input  wire               rst_n,
     input  wire               divide,       // long division, one bit per clock
     input  wire               along,        // one pixel to the right
     input  wire               signs,        // first clock of a division
@@ -128,26 +138,31 @@ module quotient (
     input  wire               step_bit,
     input  wire signed [21:0] d,            // for the pixel being moved to
     input  wire signed [12:0] d_step,
-    output reg                odd
+    output wire               negative
 );
 
-  reg [20:0] remainder;
+  reg signed [21:0] remainder;
   reg signed [18:0] step;                   // change of the remainder per pixel
+  assign negative = remainder[21];
 
-  // Both uses end the same way: if the remainder has left 0 to d, bring it back by one d.
-  wire signed [22:0] along_row = $signed({2'b0, remainder}) + step;
-  wire signed [22:0] moved = !divide ? along_row : signs ? {23{value_bit}} : {1'b0, remainder, value_bit};
-  wire signed [18:0] step_moved = !divide ? step : signs ? {19{step_bit}} : {step[17:0], step_bit};
+  wire signed [22:0] along_row = remainder + step;
+  wire signed [22:0] moved = !divide ? along_row : signs ? {23{value_bit}} : {remainder, value_bit};
+  wire signed [18:0] step_moved = !divide ? step : {step[17:0], step_bit};
 
-  wire minus = moved[22];
-  wire signed [22:0] corrected = minus ? moved + d : moved - d;
-  wire crossed = minus || !corrected[22];
+  // Take one d away, or add one if the remainder is negative. Taking away is adding the
+  // complement and one.
+  wire minus = !moved[22];
+  wire signed [21:0] d_other = d ^ {22{minus}};
+  wire signed [18:0] step_other = {{6{d_step[12]}}, d_step} ^ {19{minus}};
 
-  always @(posedge clk)
-    if (divide || along) begin
-      remainder <= crossed ? corrected[20:0] : moved[20:0];
-      step <= !crossed ? step_moved : minus ? step_moved + d_step : step_moved - d_step;
-      odd <= (odd && !divide) ^ crossed;
+  // Reset only matters in simulation: a division shifts out whatever was there before.
+  always @(posedge clk or negedge rst_n)
+    if (!rst_n) begin
+      remainder <= 22'sd0;
+      step <= 19'sd0;
+    end else if (divide || along) begin
+      remainder <= moved[21:0] + d_other + minus;
+      step <= step_moved + step_other + minus;
     end
 
 endmodule
