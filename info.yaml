@@ -1,9 +1,9 @@
 # Tiny Tapeout project information
 project:
-  title:        "Banked ground and runway"
+  title:        "Flight simulator"
   author:       "MacNCheeseTay"
   discord:      ""
-  description:  "Flight simulator view with no processor: a runway on a 3D ground with pitch, roll and heading, 640x480 at 60 Hz"
+  description:  "Land an aeroplane with a gamepad: 3D ground and runway at 640x480 and 60 Hz, with no processor and no memory"
   language:     "Verilog"
   clock_hz:     25175000
 
@@ -16,17 +16,18 @@ project:
     - "project.v"
     - "frame.v"
     - "ground.v"
+    - "flight.v"
 
 pinout:
   # Inputs
-  ui[0]: "pose data"
-  ui[1]: "pose clock"
+  ui[0]: ""
+  ui[1]: ""
   ui[2]: ""
   ui[3]: ""
-  ui[4]: ""
-  ui[5]: ""
-  ui[6]: ""
-  ui[7]: ""
+  ui[4]: "gamepad latch"
+  ui[5]: "gamepad clock"
+  ui[6]: "gamepad data"
+  ui[7]: "load state"
 
   # Outputs
   uo[0]: "R1"

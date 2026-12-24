@@ -5,14 +5,15 @@
 // clock, lowest bit first, through one-bit adders. A pass moves every 27-bit word once
 // around; a word that is not being changed just goes round and comes back the same.
 //
-// The same machinery steps D, E and N down one line while the line above is drawn.
+// The same machinery steps D, E and N down one line while the line above is drawn. Before
+// a picture it also works out how far the aircraft moves, for flight.v.
 
 `default_nettype none
 
 module frame (
     input  wire        clk,
     input  wire        rst_n,
-    input  wire        start_frame,     // one clock: the pose now holds still until done
+    input  wire        start_frame,     // one clock: begin the work for a picture
     input  wire        start_line,      // one clock: move the line values down one line
     input  wire [12:0] east,
     input  wire [12:0] north,
@@ -20,6 +21,11 @@ module frame (
     input  wire [15:0] heading,
     input  wire [15:0] pitch,
     input  wire [15:0] roll,
+    input  wire [ 7:0] speed,
+    output wire        flying,          // flight.v now moves the word `pass`
+    output reg  [ 5:0] pass,
+    output reg  [ 4:0] n,               // bit number within the pass
+    output wire        movement,        // by this much, with bit 0 at n = 6
     output reg  [12:0] d_dx,
     output reg  [16:0] e_dx,
     output reg  [16:0] n_dx,
@@ -34,26 +40,25 @@ module frame (
 
   // ---- the program ------------------------------------------------------------------
 
-  localparam LOAD = 3'd0;     // 1 pass:   fill x, y, t and the angle z
-  localparam TURN = 3'd1;     // 49 passes: rotate (x, y) by z
-  localparam MUL = 3'd2;      // 13 passes: a = position * something
-  localparam SAVE = 3'd3;     // 1 pass:   round and store a step
-  localparam BEGIN = 3'd4;    // 5 passes: value at the top left pixel
-  localparam TIMES325 = 3'd5; // 4 passes: a = 325 * height
-  localparam ROOT = 3'd6;     // 21 passes: haze = 64 * sqrt(a)
-  localparam LINE = 3'd7;     // 3 passes: step the line values, D then E then N
+  localparam LOAD = 4'd0;     // 1 pass:   fill x, y, t and the angle z
+  localparam TURN = 4'd1;     // 49 passes: rotate (x, y) by z
+  localparam MUL = 4'd2;      // 13 passes: a = position * something
+  localparam SAVE = 4'd3;     // 1 pass:   round and store a step
+  localparam BEGIN = 4'd4;    // 5 passes: value at the top left pixel
+  localparam TIMES325 = 4'd5; // 4 passes: a = 325 * height
+  localparam ROOT = 4'd6;     // 21 passes: haze = 64 * sqrt(a)
+  localparam LINE = 4'd7;     // 3 passes: step the line values, D then E then N
+  localparam FLY = 4'd8;      // 7 passes: move the aircraft, one word in each
 
-  localparam ZERO = 3'd0, ONE = 3'd1, HEIGHT = 3'd2, X = 3'd3, Y = 3'd4, T = 3'd5;
+  localparam ZERO = 3'd0, ONE = 3'd1, HEIGHT = 3'd2, X = 3'd3, Y = 3'd4, T = 3'd5, SPEED = 3'd6;
   localparam PITCH = 2'd0, ROLL = 2'd1, HEADING = 2'd2;
   localparam AXIS_D = 2'd0, AXIS_E = 2'd1, AXIS_N = 2'd2;
 
   reg        busy;
-  reg  [4:0] step;
+  reg  [5:0] step;
   reg        up;              // second time round the loop: camera up instead of right
-  reg  [5:0] pass;
-  reg  [4:0] n;               // bit number within the pass
 
-  reg  [2:0] op;
+  reg  [3:0] op;
   reg  [2:0] x_from, y_from, t_from;
   reg        x_minus;
   reg  [1:0] angle_from, axis;
@@ -101,7 +106,13 @@ module frame (
       5'd28: begin op = BEGIN; axis = AXIS_N; end
       5'd29: op = TIMES325;
       5'd30: op = ROOT;
-      default: begin op = LINE; axis = pass[1:0]; end
+      5'd31: begin op = LINE; axis = pass[1:0]; end
+      // Comes first: the way the nose points, times the speed.
+      6'd32: x_from = SPEED;
+      6'd33: op = TURN;
+      6'd34: begin t_from = Y; angle_from = HEADING; end
+      6'd35: op = TURN;                                         // x north, y east, t up
+      default: op = FLY;
     endcase
   end
 
@@ -113,6 +124,7 @@ module frame (
     TIMES325: last_pass = 6'd3;
     ROOT: last_pass = 6'd20;
     LINE: last_pass = 6'd2;
+    FLY: last_pass = 6'd6;
     default: last_pass = 6'd0;
   endcase
 
@@ -120,22 +132,22 @@ module frame (
   always @(posedge clk or negedge rst_n)
     if (!rst_n) begin
       busy <= 1'b0;
-      step <= 5'd0;
+      step <= 6'd0;
       up <= 1'b0;
       pass <= 6'd0;
       n <= 5'd0;
     end else if (!busy) begin
       busy <= start_frame | start_line;
-      step <= start_line ? 5'd31 : 5'd0;
+      step <= start_line ? 6'd31 : 6'd32;
       up <= 1'b0;
     end else begin
       n <= last_bit ? 5'd0 : n + 5'd1;
       if (last_bit) begin
         pass <= pass == last_pass ? 6'd0 : pass + 6'd1;
         if (pass == last_pass) begin
-          if (step >= 5'd30) busy <= 1'b0;
-          up <= up | step == 5'd17;
-          step <= step == 5'd17 && !up ? 5'd6 : step + 5'd1;
+          if (step == 6'd30 || step == 6'd31) busy <= 1'b0;
+          up <= up | step == 6'd17;
+          step <= step == 6'd17 && !up ? 6'd6 : op == FLY ? 6'd0 : step + 6'd1;
         end
       end
     end
@@ -175,12 +187,15 @@ module frame (
       2'd2: offset = 4'd6;
       default: offset = 4'd8;
     endcase
-    ROOT: offset = 4'd2;
+    ROOT, FLY: offset = 4'd2;
     default: offset = 4'd0;
   endcase
   wire entered = n >= {1'b0, offset};
   wire [4:0] place = n - {1'b0, offset};
   wire height_bit = entered && !place[4] && height[place[3:0]];
+
+  wire [2:0] speed_place = n[2:0] + 3'd3;                       // n - 5
+  wire speed_bit = n >= 5'd5 && n < 5'd13 && speed[speed_place];
 
   // ---- the angle ----------------------------------------------------------------------
 
@@ -246,13 +261,14 @@ module frame (
 
   // ---- x, y and t ---------------------------------------------------------------------
 
-  function pick(input [2:0] from, input height_bit, input one, input x0, input y0, input t0);
+  function pick(input [2:0] from, input height_bit, input speed_bit, input one, input x0, input y0, input t0);
     case (from)
       ONE: pick = one;
       HEIGHT: pick = height_bit;
       X: pick = x0;
       Y: pick = y0;
       T: pick = t0;
+      SPEED: pick = speed_bit;
       default: pick = 1'b0;
     endcase
   endfunction
@@ -267,10 +283,10 @@ module frame (
     y_minus_other = 1'b0;
     if (loading) begin
       x_keep = 1'b0;
-      x_other = pick(x_from, height_bit, n == 5'd20, x[0], y[0], t[0]);
+      x_other = pick(x_from, height_bit, speed_bit, n == 5'd20, x[0], y[0], t[0]);
       x_minus_other = half_turn ^ x_minus;
       y_keep = 1'b0;
-      y_other = pick(y_from, height_bit, n == 5'd20, x[0], y[0], t[0]);
+      y_other = pick(y_from, height_bit, 1'b0, n == 5'd20, x[0], y[0], t[0]);
       y_minus_other = half_turn;
     end else if (turning) begin
       x_other = y_shifted;
@@ -292,13 +308,13 @@ module frame (
   wire y_carry_in = first_bit ? y_minus_other : y_carry;
 
   assign t_new = rooting && pass == 6'd0 ? a[0] :
-      loading ? pick(t_from, height_bit, 1'b0, x[0], y[0], t[0]) : t[0];
+      loading ? pick(t_from, height_bit, 1'b0, 1'b0, x[0], y[0], t[0]) : t[0];
 
   // ---- stored steps ---------------------------------------------------------------------
 
   wire stepping = op == LINE;
   wire use_dy = stepping || (op == BEGIN ? pass[2:0] >= 3'd3 : op == SAVE && axis == AXIS_D ? step[0] : up);
-  wire use_step = stepping || op == BEGIN && pass != 6'd0 || op == SAVE || op == MUL && step < 5'd18;
+  wire use_step = stepping || op == FLY && pass[2:0] == 3'd3 || op == BEGIN && pass != 6'd0 || op == SAVE || op == MUL && step < 5'd18;
   wire [1:0] step_axis = op == MUL ? AXIS_D : axis;
   wire move_d = busy && use_step && step_axis == AXIS_D && entered && place < 5'd13;
   wire move_e = busy && use_step && step_axis == AXIS_E && entered && place < 5'd17;
@@ -308,6 +324,12 @@ module frame (
   wire e_step_bit = entered && (place < 5'd17 ? (use_dy ? e_dy[0] : e_dx[0]) : (use_dy ? e_dy[16] : e_dx[16]));
   wire n_step_bit = entered && (place < 5'd17 ? (use_dy ? n_dy[0] : n_dx[0]) : (use_dy ? n_dy[16] : n_dx[16]));
   wire step_bit = step_axis == AXIS_D ? d_step_bit : step_axis == AXIS_E ? e_step_bit : n_step_bit;
+
+  // ---- movement of the aircraft ----------------------------------------------------------
+
+  // East, north and up, then for the heading a sixteenth of how far the right wing is down.
+  assign flying = busy && op == FLY;
+  assign movement = pass[1:0] == 2'd0 ? y[0] : pass[1:0] == 2'd1 ? x[0] : pass[1:0] == 2'd2 ? t[0] : d_step_bit;
 
   // ---- a: products and sums ---------------------------------------------------------------
 

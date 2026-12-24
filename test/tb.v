@@ -1,7 +1,7 @@
-// Sends a pose and writes the next picture as a monitor would see it: the position on
-// screen comes only from the sync pulses. The pose goes out straight after reset, or with
-// +late while the first picture is being drawn, and then the second is written as well.
-// With +still no pose is sent, and the inputs rest high.
+// Plays the gamepad board and writes the next +pictures as a monitor would see them: the
+// position on screen comes only from the sync pulses. +report is what the board says, and
+// +state the 114 bits of the aircraft. They go out straight after reset, or with +late
+// while the first picture is being drawn. Without either the inputs rest high.
 `default_nettype none
 `timescale 1ns / 1ps
 
@@ -15,9 +15,10 @@ module tb;
   );
   always #20 clk = ~clk;
 
-  reg [103:0] pose;
+  reg [113:0] state;
+  reg [23:0] report;
   reg [8*200-1:0] name;
-  integer i, file, x = 0, y = 0, clocks = 0, more = 0;
+  integer i, file, x = 0, y = 0, clocks = 0, more;
   reg hsync_was = 1, vsync_was = 1, drawing = 0;
 
   always @(negedge clk) begin
@@ -25,7 +26,7 @@ module tb;
     x = hsync_was && !uo_out[7] ? 656 : x == 799 ? 0 : x + 1;
     if (x == 0) y = y + 1;
     if (vsync_was && !uo_out[3]) begin
-      if (drawing && more == 0) begin
+      if (drawing && more == 1) begin
         // One whole picture must be 800 x 525 clocks.
         $display("clocks per picture %0d", clocks);
         $fclose(file);
@@ -52,24 +53,41 @@ module tb;
     end
   end
 
-  initial #(3 * 420_000 * 40) $finish;    // three pictures: the sync pulses have failed
+  // The sync pulses have failed if this takes two pictures more than asked for.
+  initial begin
+    #1 repeat (more + 2) #(420_000 * 40);
+    $finish;
+  end
+
+  task send(input value);
+    begin
+      // The spare inputs get noise, which must not matter.
+      ui_in[3:0] = $random;
+      ui_in[6:5] = {value, 1'b0};
+      repeat (3) @(negedge clk);
+      ui_in[5] = 1;
+      repeat (3) @(negedge clk);
+    end
+  endtask
 
   initial begin
-    if ($test$plusargs("still")) ui_in = 8'hff;
-    if (!$value$plusargs("pose=%h", pose) || !$value$plusargs("out=%s", name)) $finish;
+    if (!$value$plusargs("out=%s", name) || !$value$plusargs("pictures=%d", more)) $finish;
     file = $fopen(name, "wb");
+    if (!$test$plusargs("report") && !$test$plusargs("state")) ui_in = 8'hff;
     repeat (5) @(negedge clk);
     rst_n = 1;
-    if ($test$plusargs("late")) begin
-      more = 1;
-      repeat (100 * 800) @(negedge clk);
+    if ($test$plusargs("late")) repeat (100 * 800) @(negedge clk);
+    if ($value$plusargs("report=%h", report)) begin
+      // Two gamepads if there is time for it. The second one goes first.
+      for (i = $test$plusargs("late") ? 23 : 11; i >= 0; i = i - 1) send(report[i]);
+      ui_in[4] = 1;
+      repeat (3) @(negedge clk);
+      ui_in[4] = 0;
     end
-    // The spare inputs get noise, which must not matter.
-    if (!$test$plusargs("still")) for (i = 103; i >= 0; i = i - 1) begin
-      ui_in = {$random, 1'b0, pose[i]};
-      repeat (3) @(negedge clk);
-      ui_in[1] = 1;
-      repeat (3) @(negedge clk);
+    if ($value$plusargs("state=%h", state)) begin
+      ui_in[7] = 1;
+      for (i = 0; i < 114; i = i + 1) send(state[i]);
+      ui_in[7] = 0;
     end
   end
 endmodule

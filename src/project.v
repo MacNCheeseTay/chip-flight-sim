@@ -1,9 +1,9 @@
-// A runway on a banked checkerboard at 640 x 480, 60 pictures a second, with no processor,
-// no picture memory and no program. Clock: 25.175 MHz.
+// A flight simulator at 640 x 480, 60 pictures a second, with no processor, no picture
+// memory and no program. Clock: 25.175 MHz.
 //
-// ui[0] pose data, ui[1] pose clock: 104 bits, east first, highest bit first, taken on
-// each rising edge of ui[1]. Send them while the picture is being drawn, not in the
-// gap between pictures (docs/info.md has the exact times). uo drives a Tiny VGA board.
+// ui[4] latch, ui[5] clock and ui[6] data of a gamepad board. With ui[7] high the same
+// clock and data pins set the state of the aircraft instead (docs/info.md has the order).
+// uo drives a Tiny VGA board.
 
 `default_nettype none
 
@@ -18,33 +18,9 @@ module tt_um_macncheesetay_banked_ground (
     input  wire       rst_n
 );
 
-  // ---- pose --------------------------------------------------------------------------
-
-  // The world repeats every 256 squares. The runway is square 0 to the east and squares 0
-  // to 31 to the north.
-  reg [19:0] east, north;               // 1/4096 of a square
-  reg [15:0] height;                    // 1/4096 of a square, at least 256
-  reg [15:0] heading, pitch, roll;      // 1/65536 of a turn
-  reg [1:0] data;
-  reg [2:0] shift;
-
-  always @(posedge clk or negedge rst_n)
-    if (!rst_n) begin
-      {east, north, height} <= {-20'sd10240, -20'sd14336, 16'd6144};
-      {heading, pitch, roll} <= {16'd5461, -16'sd2549, 16'd6372};
-      data <= 2'b00;
-      shift <= 3'b111;                  // so a clock that rests high is not an edge
-    end else begin
-      data <= {data[0], ui_in[0]};
-      shift <= {shift[1:0], ui_in[1]};
-      if (shift[2:1] == 2'b01)
-        {east, north, height, heading, pitch, roll} <=
-            {east[18:0], north, height, heading, pitch, roll, data[1]};
-    end
-
   // ---- screen timing -------------------------------------------------------------------
 
-  // Starts one line before the gap between pictures, so a pose sent straight after reset,
+  // Starts one line before the gap between pictures, so a state sent straight after reset,
   // at 3 clocks a level, is in time for the first picture.
   reg [9:0] x, y;
   always @(posedge clk or negedge rst_n)
@@ -59,13 +35,22 @@ module tt_um_macncheesetay_banked_ground (
 
   // ---- picture ---------------------------------------------------------------------------
 
-  // Every pixel needs the whole squares of the position, so they are held for a picture
-  // while the next pose comes in.
   wire start_frame = x == 10'd0 && y == 10'd480;
-  reg [6:0] east_drawn, north_drawn;
-  always @(posedge clk or negedge rst_n)
-    if (!rst_n) {east_drawn, north_drawn} <= 14'd0;
-    else if (start_frame) {east_drawn, north_drawn} <= {east[19:13], north[19:13]};
+  // The world repeats every 256 squares. The runway is square 0 to the east and squares 0
+  // to 31 to the north.
+  wire [111:0] state;
+  wire [19:0] east = state[19:0];       // 1/4096 of a square
+  wire [19:0] north = state[39:20];
+  wire crashed, flying, movement;
+  wire [5:0] pass;
+  wire [4:0] n;
+
+  flight flight (
+      .clk(clk), .rst_n(rst_n),
+      .pad_latch(ui_in[4]), .pad_clock(ui_in[5]), .pad_data(ui_in[6]), .load(ui_in[7]),
+      .start_frame(start_frame), .flying(flying), .pass(pass[2:0]), .n(n), .movement(movement),
+      .state(state), .crashed(crashed)
+  );
 
   wire [12:0] d_dx;
   wire [16:0] e_dx, n_dx;
@@ -78,7 +63,9 @@ module tt_um_macncheesetay_banked_ground (
       .clk(clk), .rst_n(rst_n),
       .start_frame(start_frame),
       .start_line(x == 10'd0 && y < 10'd480),
-      .east(east[12:0]), .north(north[12:0]), .height(height), .heading(heading), .pitch(pitch), .roll(roll),
+      .east(east[12:0]), .north(north[12:0]), .height(state[55:40]),
+      .heading(state[71:56]), .pitch(state[87:72]), .roll(state[103:88]), .speed(state[111:104]),
+      .flying(flying), .pass(pass), .n(n), .movement(movement),
       .d_dx(d_dx), .e_dx(e_dx), .n_dx(n_dx), .haze(haze),
       .d_line(d_line), .e_line(e_line), .n_line(n_line)
   );
@@ -86,13 +73,13 @@ module tt_um_macncheesetay_banked_ground (
   ground ground (
       .clk(clk), .rst_n(rst_n), .x(x), .row(y[1:0]),
       .d_dx(d_dx), .e_dx(e_dx), .n_dx(n_dx), .haze(haze),
-      .d_line(d_line), .e_line(e_line), .n_line(n_line), .east(east_drawn), .north(north_drawn),
+      .d_line(d_line), .e_line(e_line), .n_line(n_line), .east(east[19:13]), .north(north[19:13]),
       .show(show), .sky(sky), .light(light), .runway(runway), .white(white)
   );
 
   // Two bits each of red, green and blue.
   wire [5:0] colour = !show ? {2'd2, 2'd3, 2'd3} :
-      sky ? {2'd1, 2'd2, 2'd3} :
+      sky ? (crashed ? {2'd3, 2'd1, 2'd1} : {2'd1, 2'd2, 2'd3}) :
       runway ? {6{white}} | {2'd1, 2'd1, 2'd1} :
       light ? {2'd1, 2'd2, 2'd0} : {2'd0, 2'd1, 2'd0};
   wire [5:0] rgb = x < 10'd640 && y < 10'd480 ? colour : 6'd0;
@@ -105,6 +92,6 @@ module tt_um_macncheesetay_banked_ground (
 
   assign uio_out = 8'd0;
   assign uio_oe = 8'd0;
-  wire _unused = &{ena, ui_in[7:2], uio_in, 1'b0};
+  wire _unused = &{ena, ui_in[3:0], uio_in, pass[5:3], 1'b0};
 
 endmodule

@@ -3,6 +3,7 @@
 1. ground.py uses no float or division operators, and no * in its line and pixel code.
 2. Every pixel matches one computed with a true division.
 3. Ground points and haze land where an exact floating-point camera puts them.
+4. The aircraft moves the way its nose points, and lands or crashes when it should.
 Register sizes and the one-square-per-pixel rule are asserted inside ground.py itself.
 """
 import ast
@@ -13,9 +14,11 @@ from pathlib import Path
 
 import numpy as np
 
+import flight as f
 import ground as g
 
 Y, X = np.mgrid[0:g.HEIGHT, 0:g.WIDTH]
+DITHER = np.array(g.BAYER)[Y & 3, X & 3]
 
 
 def check_operations():
@@ -34,6 +37,37 @@ def check_ties():
     assert g.split(1500, 0, 500, 0) == (0, 0, 3)
     flat = g.Plane(0, 0, 0)
     assert g.line_setup(g.Frame(g.Plane(500, 0, 0), flat, flat, 500, 0, 0), 500, 0, 0)
+
+
+def check_flight():
+    rng = random.Random(2)
+    for _ in range(2000):
+        turn = lambda: rng.randrange(65536)
+        state = f.START._replace(east=9 << 16, north=9 << 16, height=30000, heading=turn(), pitch=turn(),
+                                 roll=turn(), speed=rng.randrange(256))
+        moved = f.fly(state, f.Buttons(), 0)
+        heading, pitch = (a * 2 * np.pi / 65536 for a in (state.heading, state.pitch))
+        level = np.cos(pitch) * state.speed / 2
+        exact = level * np.sin(heading), level * np.cos(heading), np.sin(pitch) * state.speed / 2
+        assert all(abs(b - a - c) < 0.6 for a, b, c in zip(state, moved, exact)), state
+
+    # One unit above the ground, nose 5 degrees down, over the first square of the runway.
+    touch = f.START._replace(north=2000, height=f.LOW, pitch=-900 & 65535)
+    ends = lambda **change: f.fly(touch._replace(**change), f.Buttons(), 0)[-2:]
+    assert ends() == (1, 0) and ends(height=1000) == (0, 0)
+    assert ends(roll=2047) == ends(roll=-2048 & 65535) == ends(pitch=-1024 & 65535) == (1, 0)
+    assert ends(roll=2048) == ends(roll=-2049 & 65535) == ends(pitch=-1025 & 65535) == (0, 1)
+    assert ends(east=4095) == ends(north=(32 << 12) - 81) == (1, 0)
+    assert ends(east=4096) == ends(north=-100 & f.WORLD) == ends(north=32 << 12) == (0, 1)
+
+    state = f.fly(touch, f.Buttons(), 0)
+    for _ in range(200):
+        state = f.fly(state, f.Buttons(left=True, up=True), 0)
+    assert state.landed and state.speed == 0 and state.roll < 8 and state.pitch < 8, state
+    top = f.START._replace(height=65535, pitch=8000)
+    assert f.fly(top, f.Buttons(), 0).height == 65535 > f.fly(top._replace(pitch=-8000 & 65535), f.Buttons(), 0).height
+    wreck = f.START._replace(crashed=1)
+    assert f.fly(wreck, f.Buttons(left=True), 500) == wreck and f.fly(wreck, f.Buttons(start=True), 0) == f.START
 
 
 # Views 128 squares from the runway on either side, and one that sees the farthest square.
@@ -66,18 +100,25 @@ def values(plane):
 
 
 def by_division(pose, frame):
-    d, e, n = (values(p) for p in frame[:3])
-    dither = np.array(g.BAYER)[Y & 3, X & 3] * (frame.haze >> 4)
-    safe = np.maximum(d, 1)
-    east = (e // safe + (pose.east >> 13) * 2) % 256
-    north = (n // safe + (pose.north >> 13) * 2) % 256
-    # Distance from the centre line, in eighths of the way to the edge.
-    out = abs(2 * (e % safe) * 8 - 8 * safe + 0.5) // safe
-    bars = (north == 0) | (north == 31)
-    white = np.where(bars, out % 2 == 1, (out == 0) & (north % 2 == 0))
-    squares = np.where((east + north) & 1, g.LIGHT, g.DARK)
-    squares = np.where((east == 0) & (north < 32), np.where(white, g.WHITE, g.ASPHALT), squares)
-    return np.where(d >= frame.haze + dither, squares, np.where(-d > dither, g.SKY, g.HAZE))
+    """The picture by a true division at every pixel. Fast enough to fly live (play.py):
+    a quotient of numbers this small is never rounded up to a whole one."""
+    d, e, n = (values(p).astype(float) for p in frame[:3])
+    dither = DITHER * (frame.haze >> 4)
+    picture = np.where(-d > dither, g.SKY, g.HAZE).astype(np.uint8)
+    seen = d >= frame.haze + dither
+    e, n = e[seen] / d[seen], n[seen] / d[seen]
+    east = np.floor(e).astype(int) + (pose.east >> 13) * 2 & 255
+    north = np.floor(n).astype(int) + (pose.north >> 13) * 2 & 255
+    colour = np.where(east + north & 1, g.LIGHT, g.DARK)
+    on = np.flatnonzero((east == 0) & (north < 32))
+    # Sixteenths of the width, as a distance from the centre line: 0 to 7 on either side.
+    part = np.floor(e[on] % 1 * 16)
+    out = np.where(part < 8, 7 - part, part - 8)
+    bars = (north[on] == 0) | (north[on] == 31)
+    white = np.where(bars, out % 2 == 1, (out == 0) & (north[on] % 2 == 0))
+    colour[on] = np.where(white, g.WHITE, g.ASPHALT)
+    picture[seen] = colour
+    return picture
 
 
 def camera(pose):
@@ -121,6 +162,7 @@ def check_view(pose):
 if __name__ == "__main__":
     check_operations()
     check_ties()
+    check_flight()
     rng = random.Random(1)
     poses = POSES + [random_pose(rng) for _ in range(int(sys.argv[1]) if len(sys.argv) > 1 else 200)]
     with Pool() as pool:
