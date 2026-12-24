@@ -19,8 +19,8 @@ RGB = {g.SKY: 0b011011, g.HAZE: 0b101111, g.DARK: 0b000100, g.LIGHT: 0b011000, g
 
 # First the view after reset. Then corners of the allowed range, lines that run along the
 # edge of the haze, and views that need the top bit or the last rounding of some number.
-# Last the runway from both ends, once with the edge of a bar exactly on a pixel, and places
-# where a lost bit would draw another.
+# Last the runway from both ends and its middle, once with the edge of a bar exactly on a
+# pixel, places where a lost bit would draw another, and the farthest square ever seen.
 POSES = [
     g.Pose(-10240, -14336, 6144, 5461, -2549, 6372), g.Pose(8191, 8191, 65535, 0, 0, 16384),
     g.Pose(1, 8190, 256, 65535, 16384, 32768), g.Pose(4095, 4096, 65535, 16384, -16384, 0),
@@ -34,6 +34,7 @@ POSES = [
     g.Pose(3840, -4096, 1024, 0, -1092, 0), g.Pose(12288, 163840, 10240, 35863, -2549, 3277),
     g.Pose(131072, 65536, 65535, 16384, -5461, 3000), g.Pose(131072, 262144, 65535, 49152, -5461, 0),
     g.Pose(655360, 65536, 65535, 49152, -5461, -3000), g.Pose(65536, 589824, 65535, 49152, -5461, 0),
+    g.Pose(2048, 53548, 1500, 1000, -3000, 2000), g.Pose(270336, 73727, 65535, 45624, -8664, 28502),
 ]
 HOW = {POSES[0]: ["+still"], POSES[1]: ["+late"]}
 
@@ -70,6 +71,8 @@ def view(job):
                          capture_output=True, text=True, check=True).stdout
     assert "clocks per picture 420000" in log, log
     drawn, wanted = out.read_bytes(), g.render(pose)
+    if "+late" in HOW.get(pose, []):
+        wanted = g.render(POSES[0]) + wanted        # the view after reset must stay whole
     assert len(drawn) == len(wanted), len(drawn)
     out.unlink()
     return pose, sum(a != 64 | RGB[b] for a, b in zip(drawn, wanted))

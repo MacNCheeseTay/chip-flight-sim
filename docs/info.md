@@ -2,9 +2,9 @@
 
 The chip draws a runway on a checkerboard ground, seen from an aeroplane at any pitch, roll and heading. There is no processor, no program and no picture memory: each pixel is worked out as the screen needs it.
 
-A pixel looks along a ray that meets the ground at `east = E / D` and `north = N / D`. `D`, `E` and `N` each grow by a fixed step from one pixel to the next. Dividing at every pixel would be too expensive, so the chip keeps the remainder of the last division. One pixel to the right adds a step to the remainder. When that carries the ray into the next square, the colour flips, one `D` is added or taken away, and the step changes by the step of `D`. Haze hides the distance, where one pixel could cross more than one square.
+A pixel looks along a ray that meets the ground at `east = E / D` and `north = N / D`. `D`, `E` and `N` each grow by a fixed step from one pixel to the next. Dividing at every pixel would be too expensive, so the chip keeps the remainder of the last division. One pixel to the right adds a step to the remainder. When that carries the ray into the next square, the count of squares changes by one, one `D` is added or taken away, and the step changes by the step of `D`. Haze hides the distance, where one pixel could cross more than one square.
 
-The chip also counts the squares it crosses, so it knows which square each pixel shows. The runway is one row of 32 squares. Four more places of `E / D` tell how far across it a pixel is, which gives the centre line and the eight bars at each end.
+The count says which square each pixel shows. Odd and even squares get different greens, and the runway is one row of 32 squares. Four more places of `E / D` tell how far across it a pixel is, which gives the centre line and the eight bars at each end.
 
 - `frame.v` turns the pose into starting values and steps in the gap between pictures, one bit per clock.
 - `ground.v` finds the first clear pixel of each line and does two long divisions in the gap between lines, then follows the remainders along the line.

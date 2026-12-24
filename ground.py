@@ -9,7 +9,7 @@ from one pixel to the next. A square is dark or light depending on whether
 floor(E / D) + floor(N / D) is odd or even, and the runway is one row of 32 squares.
 
 Dividing at every pixel is too expensive, so the model keeps the remainder of the
-last division and corrects it (see `advance`). Real divisions happen only in the gap
+last division and corrects it (see `advance`). Long divisions happen only in the gap
 between lines, one bit at a time, using subtraction.
 
 Work is split by when the chip has time for it:

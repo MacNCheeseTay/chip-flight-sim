@@ -1,6 +1,6 @@
 // Sends a pose and writes the next picture as a monitor would see it: the position on
 // screen comes only from the sync pulses. The pose goes out straight after reset, or with
-// +late while the first picture is being drawn, and then the second picture is written.
+// +late while the first picture is being drawn, and then the second is written as well.
 // With +still no pose is sent, and the inputs rest high.
 `default_nettype none
 `timescale 1ns / 1ps
@@ -17,7 +17,7 @@ module tb;
 
   reg [103:0] pose;
   reg [8*200-1:0] name;
-  integer i, file, x = 0, y = 0, clocks = 0, skip = 0;
+  integer i, file, x = 0, y = 0, clocks = 0, more = 0;
   reg hsync_was = 1, vsync_was = 1, drawing = 0;
 
   always @(negedge clk) begin
@@ -25,14 +25,14 @@ module tb;
     x = hsync_was && !uo_out[7] ? 656 : x == 799 ? 0 : x + 1;
     if (x == 0) y = y + 1;
     if (vsync_was && !uo_out[3]) begin
-      if (drawing) begin
+      if (drawing && more == 0) begin
         // One whole picture must be 800 x 525 clocks.
         $display("clocks per picture %0d", clocks);
         $fclose(file);
         $finish;
       end
-      drawing = skip == 0;
-      skip = 0;
+      if (drawing) more = more - 1;
+      drawing = 1;
       clocks = 0;
       y = 490 - 525;
     end
@@ -61,7 +61,7 @@ module tb;
     repeat (5) @(negedge clk);
     rst_n = 1;
     if ($test$plusargs("late")) begin
-      skip = 1;
+      more = 1;
       repeat (100 * 800) @(negedge clk);
     end
     // The spare inputs get noise, which must not matter.

@@ -22,7 +22,7 @@ def check_operations():
     tree = ast.parse(Path(g.__file__).read_text())
     for function in [f for f in tree.body if isinstance(f, ast.FunctionDef)]:
         banned = [ast.Div, ast.FloorDiv, ast.Mod, ast.Pow]
-        if function.name in ("split", "line_setup", "advance", "scan_line", "render"):
+        if function.name in ("split", "line_setup", "advance", "ground_colour", "scan_line", "render"):
             banned.append(ast.Mult)
         for node in ast.walk(function):
             assert not isinstance(node, tuple(banned)), (function.name, type(node).__name__)
@@ -36,8 +36,14 @@ def check_ties():
     assert g.line_setup(g.Frame(g.Plane(500, 0, 0), flat, flat, 500, 0, 0), 500, 0, 0)
 
 
+# Views 128 squares from the runway on either side, and one that sees the farthest square.
+POSES = [g.Pose(655360, 65536, 65535, 49152, -5461, -3000), g.Pose(65536, 589824, 65535, 49152, -5461, 0),
+         g.Pose(270336, 73727, 65535, 45624, -8664, 28502)]
+
+
 def random_pose(rng):
-    """Any attitude. Three views in four are near the runway, half of those face it."""
+    """Any attitude. Three views in four are near the runway, two thirds of those
+    face it."""
     turn = lambda: rng.randrange(65536)
     height = int(2 ** rng.uniform(8, 16))
     pose = g.Pose(rng.randrange(1 << 20), rng.randrange(1 << 20), height, turn(),
@@ -116,7 +122,7 @@ if __name__ == "__main__":
     check_operations()
     check_ties()
     rng = random.Random(1)
-    poses = [random_pose(rng) for _ in range(int(sys.argv[1]) if len(sys.argv) > 1 else 200)]
+    poses = POSES + [random_pose(rng) for _ in range(int(sys.argv[1]) if len(sys.argv) > 1 else 200)]
     with Pool() as pool:
         results = pool.map(check_view, poses, chunksize=1)
     wrong = sum(r[1] for r in results)

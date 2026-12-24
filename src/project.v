@@ -59,6 +59,14 @@ module tt_um_macncheesetay_banked_ground (
 
   // ---- picture ---------------------------------------------------------------------------
 
+  // Every pixel needs the whole squares of the position, so they are held for a picture
+  // while the next pose comes in.
+  wire start_frame = x == 10'd0 && y == 10'd480;
+  reg [6:0] east_drawn, north_drawn;
+  always @(posedge clk or negedge rst_n)
+    if (!rst_n) {east_drawn, north_drawn} <= 14'd0;
+    else if (start_frame) {east_drawn, north_drawn} <= {east[19:13], north[19:13]};
+
   wire [12:0] d_dx;
   wire [16:0] e_dx, n_dx;
   wire [18:0] haze;
@@ -68,7 +76,7 @@ module tt_um_macncheesetay_banked_ground (
 
   frame frame (
       .clk(clk), .rst_n(rst_n),
-      .start_frame(x == 10'd0 && y == 10'd480),
+      .start_frame(start_frame),
       .start_line(x == 10'd0 && y < 10'd480),
       .east(east[12:0]), .north(north[12:0]), .height(height), .heading(heading), .pitch(pitch), .roll(roll),
       .d_dx(d_dx), .e_dx(e_dx), .n_dx(n_dx), .haze(haze),
@@ -78,7 +86,7 @@ module tt_um_macncheesetay_banked_ground (
   ground ground (
       .clk(clk), .rst_n(rst_n), .x(x), .row(y[1:0]),
       .d_dx(d_dx), .e_dx(e_dx), .n_dx(n_dx), .haze(haze),
-      .d_line(d_line), .e_line(e_line), .n_line(n_line), .east(east[19:13]), .north(north[19:13]),
+      .d_line(d_line), .e_line(e_line), .n_line(n_line), .east(east_drawn), .north(north_drawn),
       .show(show), .sky(sky), .light(light), .runway(runway), .white(white)
   );
 
