@@ -1,0 +1,83 @@
+"""Checks that the chip draws exactly what ground.py draws.
+
+Run: python test/compare.py [number of random views]
+Needs iverilog and vvp on the path. With GATES=yes it tests the finished chip's netlist.
+"""
+import os
+import random
+import subprocess
+import sys
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent))
+import ground as g  # noqa: E402
+
+BUILD = HERE / "sim_build"
+RGB = {g.SKY: 0b011011, g.HAZE: 0b101111, g.DARK: 0b000100, g.LIGHT: 0b011000}
+
+# Corners of the allowed range, and lines that run along the edge of the haze.
+POSES = [
+    g.Pose(0, 0, 4096, 3641, -1092, 8192), g.Pose(8191, 8191, 65535, 0, 0, 16384),
+    g.Pose(1, 8190, 256, 65535, 16384, 32768), g.Pose(4095, 4096, 65535, 16384, -16384, 0),
+    g.Pose(33454, 13040, 304, 26758, -7172, 22192), g.Pose(58496, 60988, 1224, 54578, -5648, 20733),
+    g.Pose(2122, 8108, 256, 20943, -11590, 32635), g.Pose(100, 200, 9000, 49152, -900, 65535),
+]
+
+
+def random_pose(rng):
+    turn = lambda: rng.randrange(65536)
+    return g.Pose(turn(), turn(), int(2 ** rng.uniform(8, 16)), turn(), rng.randrange(-8192, 4096), turn())
+
+
+def pose_bits(pose):
+    bits = 0
+    for value, width in zip(pose, (13, 13, 16, 16, 16, 16)):
+        bits = bits << width | value & (1 << width) - 1
+    return bits
+
+
+def build():
+    BUILD.mkdir(exist_ok=True)
+    if os.environ.get("GATES") == "yes":
+        pdk = os.environ["PDK"]
+        cells = Path(os.environ["PDK_ROOT"], pdk, "libs.ref", f"{pdk[4:]}_stdcell", "verilog")
+        sources = [*cells.glob("*_udp.v"), cells / f"{pdk[4:]}_stdcell.v", HERE / "gate_level_netlist.v"]
+        flags = ["-DFUNCTIONAL", "-DSIM"]
+    else:
+        sources, flags = sorted(HERE.parent.glob("src/*.v")), []
+    subprocess.run(["iverilog", "-g2012", *flags, "-o", BUILD / "tb.vvp", *sources, HERE / "tb.v"], check=True)
+
+
+def view(job):
+    number, pose = job
+    out = BUILD / f"{number}.bin"
+    late = ["+late"] if pose == POSES[0] else []
+    log = subprocess.run(["vvp", BUILD / "tb.vvp", f"+pose={pose_bits(pose):x}", f"+out={out.as_posix()}", *late],
+                         capture_output=True, text=True, check=True).stdout
+    assert "clocks per picture 420000" in log, log
+    drawn, wanted = out.read_bytes(), g.render(pose)
+    assert len(drawn) == len(wanted), len(drawn)
+    out.unlink()
+    return pose, sum(a != 64 | RGB[b] for a, b in zip(drawn, wanted))
+
+
+if __name__ == "__main__":
+    count = int(sys.argv[1]) if len(sys.argv) > 1 else 4
+    rng = random.Random(count)
+    poses = POSES + [random_pose(rng) for _ in range(count)]
+    if os.environ.get("GATES") == "yes":
+        poses = POSES[4:6]              # thousands of cells make this many times slower
+    build()
+    failed = 0
+    with ThreadPoolExecutor(os.cpu_count()) as pool:
+        for pose, wrong in pool.map(view, enumerate(poses)):
+            failed += wrong > 0
+            if wrong:
+                print(f"{wrong} wrong pixels at {pose}")
+    print(f"{len(poses)} views, {failed} with wrong pixels")
+    failure = '<failure message="wrong pixels"/>' if failed else ""
+    (HERE / "results.xml").write_text(
+        f'<testsuites><testsuite name="pixels"><testcase name="all views">{failure}</testcase></testsuite></testsuites>\n')
+    sys.exit(failed > 0)
