@@ -2,9 +2,11 @@
 
 A flight simulator that is a chip. You fly with a gamepad and land on a runway, with full pitch, roll and heading at 640x480 and 60 pictures a second. There is no processor, no picture memory and no external memory.
 
+**[Fly it in your browser](https://macncheesetay.github.io/chip-flight-sim/).** The page runs the logic gates of the finished layout, 420,000 clocks for each picture. The chip has not been manufactured yet.
+
 ![A turn onto the runway and a landing, flown with button presses and drawn by the reference model](flight.webp)
 
-Try it on a computer first, with a gamepad or the arrow keys: `python play.py`. It flies the same whole-number model that the chip is checked against, and draws the same picture.
+`python play.py` flies the whole-number Python model that the chip is checked against, with a gamepad or the arrow keys. It draws the same picture.
 
 ## Files
 
@@ -14,6 +16,7 @@ Try it on a computer first, with a gamepad or the arrow keys: `python play.py`. 
 - `check.py` checks the model against true division and an exact camera.
 - `src/` is the chip in Verilog, for [Tiny Tapeout](https://tinytapeout.com), 2x2 tiles.
 - `test/compare.py` simulates the chip, plays the gamepad, and compares every movement and every pixel with the model.
+- `web/` is the page. `web/build.py` turns the netlist of the finished layout, and the source that predicts where each copy of it starts, into WebAssembly. `web/chip.cpp` explains how that reaches full speed, and `web/compare.py` checks its pixels against the model.
 - `preview.py` draws `flight.webp` and `stills.png` from the model.
 
 [How it works, and how to fly it](docs/info.md)
@@ -22,8 +25,9 @@ Try it on a computer first, with a gamepad or the arrow keys: `python play.py`. 
 
     python check.py
     python test/compare.py
+    python web/compare.py
 
-The first needs numpy. The second needs Icarus Verilog on the path. `play.py` needs numpy, pillow and pygame.
+The first needs numpy. The second needs Icarus Verilog on the path. The third needs node, numpy and pillow. `play.py` needs numpy, pillow and pygame.
 
 ## Earlier work
 

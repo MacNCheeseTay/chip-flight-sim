@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A flight simulator that is a chip</title>
+<meta name="description" content="Fly it in the browser, which runs the logic gates of the finished layout. No processor, no program, no picture memory.">
+<meta property="og:title" content="A flight simulator that is a chip">
+<meta property="og:image" content="https://macncheesetay.github.io/chip-flight-sim/preview.png">
+<link rel="icon" href="data:,">
+<style>
+/* Every colour here is one of the 64 the chip can send: 00, 55, aa or ff of red, green and blue. */
+:root { --sky: #55aaff; --haze: #aaffff; --navy: #000055; --blue: #0055aa; --white: #ffffff; --orange: #ffaa00; --leaf: #aaff00; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--haze); color: var(--navy);
+  font: 1.0625rem/1.5 Bahnschrift, "DIN Alternate", Roboto, system-ui, sans-serif; }
+main > * { padding-inline: max(1rem, (100vw - 90rem) / 2); }
+a { color: inherit; text-underline-offset: .15em; }
+:focus-visible { outline: 3px solid var(--navy); outline-offset: 3px; }
+
+.view { background: var(--sky); padding-block: clamp(1rem, 3vh, 2.25rem) 1.25rem; }
+h1 { margin: 0; font-size: clamp(1.75rem, 1.1rem + 2.6vw, 3.25rem); line-height: 1.05; font-weight: 700; letter-spacing: -.015em; }
+.lead { margin: .6rem 0; max-width: 100ch; }
+.panels { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 26rem), 1fr)); gap: 1.25rem; }
+figure { margin: 0; }
+canvas { display: block; width: 100%; background: var(--navy); border: 2px solid var(--navy); }
+#screen { aspect-ratio: 4 / 3; image-rendering: pixelated; }
+figcaption { margin-top: .5rem; }
+#status { min-height: 1.5em; margin-bottom: .4rem; font-weight: 700; }
+#status.crashed { background: #ff5555; padding-inline: .5rem; }
+.keys { display: grid; grid-template-columns: repeat(auto-fit, minmax(7.5rem, 1fr)); gap: .4rem; margin-top: .5rem; }
+button { min-height: 2.75rem; border: 0; padding: .25rem .5rem; background: var(--navy); color: var(--white); font: inherit; cursor: pointer;
+  touch-action: none; user-select: none; -webkit-user-select: none; }
+button.held { background: var(--white); color: var(--navy); }
+.key { display: inline-block; width: 1em; height: 1.25em; border-bottom: .28em solid; }
+.ground { border-color: var(--leaf); } .frame { border-color: var(--sky); } .flight { border-color: var(--orange); }
+.legend { background: var(--navy); color: var(--white); padding: .5rem .75rem; display: flex; flex-wrap: wrap; gap: .1rem 1.25rem; margin: 0; list-style: none; }
+
+#horizon { height: 64px; background-size: 16px 64px; image-rendering: pixelated; }
+dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); gap: 1rem 2rem; margin: 0; padding-block: 1rem 2rem; }
+dt { order: 2; }
+dl div { display: flex; flex-direction: column; }
+dd { margin: 0; font-size: 2rem; line-height: 1.15; font-weight: 700; font-variant-numeric: tabular-nums; }
+.how { display: grid; grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr)); gap: 1.5rem 2.5rem; padding-bottom: 2.5rem; }
+h2 { margin: 0 0 .3rem; font-size: 1.25rem; line-height: 1.2; }
+.how p { margin: 0; max-width: 46ch; }
+@media (max-width: 30rem) { #status { min-height: 3em; } }
+@media (orientation: landscape) and (max-height: 30rem) {     /* a phone on its side */
+  .panels figure:first-child { display: grid; grid-template-columns: auto 1fr; gap: 0 .75rem; }
+  #screen { width: auto; height: calc(100svh - 3rem); }
+}
+footer { padding-block: 1.25rem; background: var(--navy); color: var(--white); display: flex; flex-wrap: wrap; gap: .25rem 2rem; }
+footer :focus-visible { outline-color: var(--white); }
+</style>
+</head>
+<body>
+<main>
+<header class="view">
+  <h1>A flight simulator that is a chip</h1>
+  <p class="lead">Your browser is running the finished layout of this chip: the 3,856 logic gates between its registers, clock by clock. The chip has no processor, no program and no picture memory: it works out every pixel at the moment the screen needs it.</p>
+  <div id="status" role="status">Loading the chip</div>
+  <div class="panels">
+    <figure>
+      <canvas id="screen" width="640" height="480" role="img" aria-label="View from the cockpit: a green chequered ground, a runway and the sky"></canvas>
+      <figcaption>
+        <div class="keys">
+          <button data-bit="1">← bank left</button>
+          <button data-bit="0">→ bank right</button>
+          <button data-bit="2">↓ nose up</button>
+          <button data-bit="3">↑ nose down</button>
+          <button data-bit="4">Enter: restart</button>
+        </div>
+      </figcaption>
+    </figure>
+    <figure>
+      <canvas id="map" width="1259" height="942" role="img" aria-label="Map of the chip with every gate in its place and the registers lit up"></canvas>
+      <ul class="legend">
+        <li><i class="key ground"></i> draws the ground</li>
+        <li><i class="key frame"></i> works out the view</li>
+        <li><i class="key flight"></i> flies the aircraft</li>
+        <li><i class="key"></i> drives the screen</li>
+      </ul>
+      <figcaption>The same chip at the same moment, 0.42 by 0.31 mm, with every gate where the layout puts it. The brighter a register, the more often it holds a 1 as a line starts.</figcaption>
+    </figure>
+  </div>
+</header>
+<div id="horizon"></div>
+<dl>
+  <div><dt>pictures a second</dt><dd id="rate">-</dd></div>
+  <div><dt>gate outputs worked out a second</dt><dd id="gates">-</dd></div>
+  <div><dt>clocks run through every gate so far</dt><dd id="clocks">-</dd></div>
+  <div><dt>registers that disagreed at a join</dt><dd id="wrong">-</dd></div>
+</dl>
+<div class="how">
+  <section>
+    <h2>One pixel, one clock</h2>
+    <p>Tilted ground normally takes a division for every pixel. This chip does its long divisions before each line starts. Along the line it keeps the remainders and adds, so every pixel is ready in time.</p>
+  </section>
+  <section>
+    <h2>105 chips at once</h2>
+    <p>Clock after clock, a browser can't keep up. So 105 copies of the chip run side by side, and each does five of the 525 lines, counting the 45 between two pictures. The chip's source code, compiled, predicts the state each copy starts from. Where one copy ends and the next began, all 676 registers are compared.</p>
+  </section>
+  <section>
+    <h2>Checked, not made yet</h2>
+    <p>In every test each pixel matched a Python model, and the layout passes Tiny Tapeout's checks on 4 tiles, 77% full. It has not been manufactured, so it has never run on real silicon.</p>
+  </section>
+</div>
+<footer>
+  <a href="https://github.com/MacNCheeseTay/chip-flight-sim">Verilog, model and tests on GitHub</a>
+  <a href="https://github.com/MacNCheeseTay/chip-flight-sim/blob/main/docs/info.md">How the chip works</a>
+  <a href="https://github.com/MacNCheeseTay/chip-flight-sim/blob/main/web/netlist.v">The gates of the finished layout</a>
+  <a href="https://github.com/MacNCheeseTay/chip-flight-sim/actions/runs/51664654238">The build that made it</a>
+</footer>
+</main>
+<script type="module">
+const $ = id => document.getElementById(id);
+const say = text => { if ($("status").textContent !== text) $("status").textContent = text; };
+
+// Sky fades into haze in the 4 by 4 pattern of the chip.
+{
+  const tile = document.createElement("canvas"), c = tile.getContext("2d");
+  [tile.width, tile.height] = [4, 16];
+  const pattern = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];
+  c.fillStyle = "#55aaff";
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 4; x++) if (pattern[y % 4][x] >= y) c.fillRect(x, y, 1, 1);
+  $("horizon").style.backgroundImage = `url(${tile.toDataURL()})`;
+}
+
+// ---- buttons: bit 0 right, 1 left, 2 down, 3 up, 4 start ------------------------------------
+
+const KEYS = { ArrowRight: 0, ArrowLeft: 1, ArrowDown: 2, ArrowUp: 3, Enter: 4 };
+const held = [new Set(), new Set(), new Set()];         // keys, buttons on the page, and new since the last picture
+const press = (set, bit) => { set.add(bit); held[2].add(bit); };
+addEventListener("keydown", e => {
+  if (!(e.key in KEYS) || e.ctrlKey || e.altKey || e.metaKey || e.key === "Enter" && e.target.closest?.("a")) return;
+  if (!e.repeat) press(held[0], KEYS[e.key]);
+  e.preventDefault();
+});
+addEventListener("keyup", e => held[0].delete(KEYS[e.key]));
+addEventListener("blur", () => held.forEach(set => set.clear()));
+for (const button of document.querySelectorAll("button")) {
+  const bit = +button.dataset.bit;
+  button.addEventListener("pointerdown", e => { button.setPointerCapture(e.pointerId); press(held[1], bit); });
+  button.addEventListener("click", e => e.detail || held[2].add(bit));         // Space, or a screen reader
+  for (const end of ["pointerup", "pointercancel"]) button.addEventListener(end, () => held[1].delete(bit));
+  button.addEventListener("contextmenu", e => e.preventDefault());
+}
+
+function pressed() {
+  const bits = new Set(held.flatMap(set => [...set]));
+  for (const pad of navigator.getGamepads()) {
+    if (!pad || pad.mapping !== "standard") continue;
+    [15, 14, 13, 12, 9].forEach((button, bit) => pad.buttons[button]?.pressed && bits.add(bit));
+    if (Math.abs(pad.axes[0]) > .4) bits.add(pad.axes[0] > 0 ? 0 : 1);
+    if (Math.abs(pad.axes[1]) > .4) bits.add(pad.axes[1] > 0 ? 2 : 3);
+  }
+  for (const button of document.querySelectorAll("button")) button.classList.toggle("held", bits.has(+button.dataset.bit));
+  return [...bits].reduce((sum, bit) => sum | 1 << bit, 0);
+}
+
+// Until somebody takes over: recorded presses, each with the number of pictures it is held.
+const DEMO = `16x1 5x20 1x30 0x20 2x60 10x33 2x18 0x69 1x122 0x35 2x90 0x5 1x2 0x1 1x1 0x1 1x2 0x1 1x1 0x1 1x2 0x1 1x1 0x1
+  1x1 0x2 1x1 0x1 1x1 0x1 1x1 0x1 1x1 0x2 1x1 0x2 1x1 0x1 1x1 0x2 1x1 0x2 1x1 0x3 1x1 0x2 1x1 0x4 1x1 0x3 1x1 0x4 1x1
+  0x5 1x1 0x5 1x1 0x7 1x1 0x10 1x1 0x11 1x1 0x24 1x1 0x66 2x1 0x978 8x159 0x240`
+  .trim().split(/\s+/).flatMap(run => { const [bits, count] = run.split("x"); return Array(+count).fill(+bits); });
+
+// ---- the map ----------------------------------------------------------------------------------
+
+const PARTS = ["#aaff00", "#55aaff", "#ffaa00", "#ffffff"];
+function chart({ width, height, registers, others }) {
+  const c = $("map").getContext("2d"), w = c.canvas.width / width, h = c.canvas.height / height;
+  const box = ([x, row, wide]) => [x * w + .5, c.canvas.height - (row + 1) * h + 1, wide * w - 1, h - 2];
+  c.fillStyle = "#0055aa";
+  for (const cell of others) c.fillRect(...box(cell));
+  const boxes = registers.map(box);
+  return on => {
+    registers.forEach((register, i) => {
+      c.fillStyle = "#000055";
+      c.fillRect(...boxes[i]);
+      c.globalAlpha = .2 + .8 * on[i] / 105;
+      c.fillStyle = PARTS[register[3]];
+      c.fillRect(...boxes[i]);
+      c.globalAlpha = 1;
+    });
+  };
+}
+
+// ---- the chip -----------------------------------------------------------------------------------
+
+const CLOCKS = 420000, RATE = 25.175e6 / CLOCKS / 1000;         // pictures in a millisecond
+
+async function start() {
+  const [{ instance: { exports: chip } }, map] = await Promise.all([
+    WebAssembly.instantiateStreaming(fetch("chip.wasm")), fetch("map.json").then(reply => reply.json())]);
+  const picture = new ImageData(new Uint8ClampedArray(chip.memory.buffer, chip.screen(), 640 * 480 * 4), 640, 480);
+  const on = new Uint8Array(chip.memory.buffer, chip.registers_on(), chip.flop_count());
+  const screen = $("screen").getContext("2d"), light = chart(map);
+  let taken = false, step = 0, before = 0, due = 1, clocks = 0, wrong = 0, drawn = 0, since = 0;
+  const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  chip.reset();
+
+  function frame(now) {
+    requestAnimationFrame(frame);
+    let buttons = pressed();
+    // A screen that is close to the chip's 59.94 pictures a second gets one each time. On a
+    // slower computer the aircraft still moves for the pictures that are not drawn, up to 4
+    // for each one that is.
+    const passed = (now - before) * RATE;
+    due = Math.min(due + (Math.abs(passed - 1) < .1 ? 1 : passed), 5);
+    before = now;
+    if (buttons && !taken) [taken, buttons, due] = [true, 16, 1];       // from the beginning of the approach
+    const waits = still && !taken && clocks;
+    if (waits) [due, since] = [0, now];
+    while (due > .75) {
+      due--;
+      const draws = due <= .75;
+      wrong += chip.picture(taken ? buttons : DEMO[step++ % DEMO.length], draws);
+      held[2].clear();
+      if (!draws) continue;
+      clocks += CLOCKS;
+      drawn++;
+      screen.putImageData(picture, 0, 0);
+      light(on);
+    }
+    if (now - since >= 1000) {
+      const rate = drawn * 1000 / (now - since);
+      $("rate").textContent = Math.round(rate);
+      $("gates").textContent = (rate * CLOCKS * chip.gate_count() / 1e9).toFixed(0) + " billion";
+      $("clocks").textContent = clocks < 1e9 ? (clocks / 1e6).toFixed(0) + " million" : (clocks / 1e9).toFixed(1) + " billion";
+      $("wrong").textContent = wrong;
+      [since, drawn] = [now, 0];
+    }
+    $("status").classList.toggle("crashed", chip.crashed());
+    say(waits ? "Use the arrow keys or the buttons to fly" :
+        !taken ? "Demo flight. Use the arrow keys or the buttons to fly it yourself" :
+        chip.crashed() ? "Crashed: too steep, banked or off the runway. Enter: try again" :
+        chip.landed() ? "Landed. Press Enter to fly again" :
+        "Hold nose down for a quarter of a second, then land with the wings level");
+  }
+  requestAnimationFrame(now => { before = since = now; frame(now); });
+}
+start().catch(error => { console.error(error); say("The chip did not load. Reload the page, or use a current Chrome, Edge, Firefox or Safari"); });
+</script>
+</body>
+</html>

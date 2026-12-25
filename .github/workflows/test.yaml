@@ -7,8 +7,11 @@ jobs:
       - name: Checkout repo
         uses: actions/checkout@v7
 
-      - name: Install iverilog
-        run: sudo apt-get update && sudo apt-get install -y iverilog
+      - name: Install Icarus Verilog, numpy and pillow
+        run: sudo apt-get update && sudo apt-get install -y iverilog python3-numpy python3-pil
 
       - name: Compare the chip with the model
         run: python3 test/compare.py
+
+      - name: Compare the web page with the model
+        run: python3 web/compare.py
